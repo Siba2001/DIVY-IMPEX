@@ -727,7 +727,7 @@ const CompanySubmission = () => {
                     </td>
                     <td>-</td>
                     <td>-</td>
-                    <td className="text-muted">{readyCalculations.origWeight.toFixed(3)} ct</td>
+                    <td className="font-mono fw-bold" style={{ color: '#15803D' }}>{readyCalculations.origWeight.toFixed(3)} ct</td>
                     <td className="text-navy fs-6">{readyCalculations.actualWeight.toFixed(3)} ct</td>
                     <td className={readyCalculations.diffWeight <= 0 ? 'text-danger' : 'text-success'}>
                       {readyCalculations.diffWeight > 0 ? `+${readyCalculations.diffWeight.toFixed(3)}` : readyCalculations.diffWeight.toFixed(3)} ct ({readyCalculations.yieldPercentage}%)
@@ -752,7 +752,7 @@ const CompanySubmission = () => {
                 <div className="vr d-none d-sm-block my-1" />
                 <div>
                   <span className="small text-muted d-block" style={{ fontSize: '0.72rem' }}>Original Weight</span>
-                  <strong className="text-muted">{selectedCalculations.origWeight.toFixed(3)} ct</strong>
+                  <strong className="font-mono fw-bold" style={{ color: '#15803D', fontWeight: 700 }}>{selectedCalculations.origWeight.toFixed(3)} ct</strong>
                 </div>
                 <div className="vr d-none d-sm-block my-1" />
                 <div>
