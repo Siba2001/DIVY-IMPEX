@@ -521,13 +521,24 @@ export const apiService = {
 
     for (const item of diamondsList) {
       const barcodeClean = item.barcode.trim().toUpperCase();
+      const roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
+      const roughCutClean = roughCutVal.toUpperCase();
 
-      if (existingDiamonds.some((d) => d.barcode === barcodeClean)) {
-        throw new Error(`Barcode ${barcodeClean} already exists in the system!`);
+      if (
+        existingDiamonds.some(
+          (d) =>
+            String(d.barcode || '').trim().toUpperCase() === barcodeClean &&
+            String(d.roughCutNo || '').trim().toUpperCase() === roughCutClean
+        )
+      ) {
+        throw new Error(
+          roughCutClean
+            ? `Diamond with Barcode ${barcodeClean} and Rough/Cut #${roughCutVal} already exists in the system!`
+            : `Barcode ${barcodeClean} already exists in the system!`
+        );
       }
 
       const shapeVal = item.shape ? item.shape.trim() : '';
-      const roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
 
       const newDiamond = {
         id: `dia-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,

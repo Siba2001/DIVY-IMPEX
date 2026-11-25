@@ -160,27 +160,39 @@ const DiamondReceiving = () => {
       return;
     }
 
-    // Validation check for individual rows
-    const seenBarcodes = new Set();
+    // Validation check for individual rows: only consider duplicate if BOTH Barcode AND Rough.No/Cut.No match
+    const seenCombos = new Set();
     for (let i = 0; i < diamondsList.length; i++) {
       const d = diamondsList[i];
       const barcode = String(d.barcode || '').trim().toUpperCase();
+      const roughCutNo = String(d.roughCutNo || '').trim().toUpperCase();
       if (!barcode) {
         setError(`Barcode Number is required for diamond #${i + 1}`);
         return;
       }
-      if (seenBarcodes.has(barcode)) {
-        setError(`Duplicate barcode "${barcode}" entered multiple times in this batch (item #${i + 1}).`);
+      const comboKey = `${barcode}___${roughCutNo}`;
+      if (seenCombos.has(comboKey)) {
+        setError(
+          roughCutNo
+            ? `Duplicate diamond with Barcode "${barcode}" and Rough/Cut #${roughCutNo} entered multiple times in this batch (item #${i + 1}).`
+            : `Duplicate barcode "${barcode}" entered multiple times in this batch (item #${i + 1}).`
+        );
         return;
       }
-      seenBarcodes.add(barcode);
+      seenCombos.add(comboKey);
 
-      // Check against existing diamonds
-      const existing = diamonds.find(
-        (dia) => dia.barcode && String(dia.barcode).toUpperCase() === barcode
-      );
+      // Check against existing diamonds in the database: error ONLY if BOTH barcode AND roughCutNo are the same
+      const existing = diamonds.find((dia) => {
+        const diaBarcode = String(dia.barcode || '').trim().toUpperCase();
+        const diaRoughCut = String(dia.roughCutNo || '').trim().toUpperCase();
+        return diaBarcode === barcode && diaRoughCut === roughCutNo;
+      });
       if (existing) {
-        setError(`Barcode "${barcode}" (item #${i + 1}) already exists in the database. Barcodes must be unique.`);
+        setError(
+          roughCutNo
+            ? `Diamond with Barcode "${barcode}" and Rough/Cut #${roughCutNo} (item #${i + 1}) already exists in the database. Both Barcode and Rough/Cut No. must not be identical to an existing diamond.`
+            : `Barcode "${barcode}" (item #${i + 1}) already exists in the database with matching Rough/Cut No.`
+        );
         return;
       }
 

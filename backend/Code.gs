@@ -605,9 +605,11 @@ function receiveDiamondsBatch(data) {
   if (!company) throw new Error('Invalid Company ID: ' + companyId);
 
   var existingDiamonds = getTableData(SHEETS.DIAMONDS);
-  var existingBarcodes = {};
+  var existingCombos = {};
   for (var b = 0; b < existingDiamonds.length; b++) {
-    existingBarcodes[String(existingDiamonds[b].barcode).toUpperCase()] = true;
+    var exB = String(existingDiamonds[b].barcode || '').trim().toUpperCase();
+    var exR = String(existingDiamonds[b].roughCutNo || '').trim().toUpperCase();
+    existingCombos[exB + '___' + exR] = true;
   }
 
   var created = [];
@@ -619,13 +621,15 @@ function receiveDiamondsBatch(data) {
   for (var k = 0; k < diamondsList.length; k++) {
     var item = diamondsList[k];
     var barcode = String(item.barcode).trim().toUpperCase();
-
-    if (existingBarcodes[barcode]) {
-      throw new Error('Barcode ' + barcode + ' already exists!');
-    }
-
     var shapeVal = item.shape ? String(item.shape).trim() : '';
     var roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
+    var roughCutClean = roughCutVal.toUpperCase();
+    var comboKey = barcode + '___' + roughCutClean;
+
+    if (existingCombos[comboKey]) {
+      throw new Error('Diamond with Barcode ' + barcode + (roughCutVal ? ' and Rough/Cut #' + roughCutVal : '') + ' already exists!');
+    }
+    existingCombos[comboKey] = true;
 
     var newDiamond = {
       id: 'dia-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
@@ -658,7 +662,6 @@ function receiveDiamondsBatch(data) {
 
     appendRowToSheet(SHEETS.DIAMONDS, newDiamond);
     created.push(newDiamond);
-    existingBarcodes[barcode] = true;
 
     // Log History
     var serialLog = serialNo ? 'Sr: #' + serialNo + ', ' : '';

@@ -97,7 +97,7 @@ const CompanyDetails = () => {
 
   const submittedDiamonds = companyDiamonds.filter((d) => d.status === 'RETURNED');
   const submitted = submittedDiamonds.length;
-  const submittedWeight = submittedDiamonds.reduce((sum, d) => sum + getActualOrOrigWeight(d), 0);
+  const submittedWeight = submittedDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
 
   const inFactoryDiamonds = companyDiamonds.filter((d) => d.status !== 'RETURNED');
   const inFactoryBalance = inFactoryDiamonds.length;
@@ -144,7 +144,7 @@ const CompanyDetails = () => {
 
     if (d.status === 'RETURNED') {
       dateWiseMap[dDate].submitted += 1;
-      dateWiseMap[dDate].submittedWeight += effW;
+      dateWiseMap[dDate].submittedWeight += origW;
     } else {
       dateWiseMap[dDate].inFactory += 1;
       dateWiseMap[dDate].inFactoryWeight += effW;

@@ -65,17 +65,24 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
     const errs = {};
 
     const cleanBarcode = String(formData.barcode || '').trim().toUpperCase();
+    const cleanRoughCut = String(formData.roughCutNo || '').trim().toUpperCase();
     if (!cleanBarcode) {
       errs.barcode = 'Barcode number is required';
     } else {
-      // Check for duplicate barcode in other diamond records
+      // Check for duplicate barcode AND roughCutNo combination in other diamond records
       const originalBarcode = String(diamond.barcode || '').trim().toUpperCase();
-      if (cleanBarcode !== originalBarcode) {
+      const originalRoughCut = String(diamond.roughCutNo || '').trim().toUpperCase();
+      if (cleanBarcode !== originalBarcode || cleanRoughCut !== originalRoughCut) {
         const duplicate = allDiamonds.some(
-          (d) => d.id !== diamond.id && String(d.barcode || '').trim().toUpperCase() === cleanBarcode
+          (d) =>
+            d.id !== diamond.id &&
+            String(d.barcode || '').trim().toUpperCase() === cleanBarcode &&
+            String(d.roughCutNo || '').trim().toUpperCase() === cleanRoughCut
         );
         if (duplicate) {
-          errs.barcode = `Barcode "${cleanBarcode}" already exists on another diamond!`;
+          errs.barcode = cleanRoughCut
+            ? `Diamond with Barcode "${cleanBarcode}" and Rough/Cut #${formData.roughCutNo} already exists!`
+            : `Diamond with Barcode "${cleanBarcode}" already exists!`;
         }
       }
     }
