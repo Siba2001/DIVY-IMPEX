@@ -114,17 +114,31 @@ const DiamondTimelineModal = ({ isOpen, onClose, diamond }) => {
                   Sr: #{diamond.serialNo}
                 </span>
               )}
+              {diamond.perotick && (
+                <span className="badge font-mono" style={{ backgroundColor: '#EDE9FE', color: '#5B21B6', border: '1px solid #DDD6FE' }}>
+                  P: {diamond.perotick}
+                </span>
+              )}
+              {(diamond.color || diamond.diamondColor) && (
+                <span className="badge font-mono" style={{ backgroundColor: '#E0F2FE', color: '#0369A1', border: '1px solid #BAE6FD' }}>
+                  C: {diamond.color || diamond.diamondColor}
+                </span>
+              )}
             </div>
           </div>
           <div className="col-md-3">
             <span className="text-muted d-block small">Company</span>
             <span className="fw-semibold text-dark">{diamond.companyName} ({diamond.companyCode})</span>
           </div>
-          <div className="col-md-2">
+          <div className="col-md-3">
             <span className="text-muted d-block small">Shape / Weight</span>
-            <span className="fw-semibold text-dark">{diamond.shape || diamond.size} ({diamond.weight} ct)</span>
+            <span className="fw-semibold text-dark font-mono">
+              {diamond.shape || diamond.size} • {diamond.weight} ct
+              {diamond.targetWeight ? ` (Target: ${diamond.targetWeight} ct)` : ''}
+              {diamond.actualWeight ? ` (Polished: ${diamond.actualWeight} ct)` : ''}
+            </span>
           </div>
-          <div className="col-md-4 text-md-end">
+          <div className="col-md-3 text-md-end">
             <span className="text-muted d-block small mb-1">Current Status</span>
             <Badge status={diamond.status} />
           </div>

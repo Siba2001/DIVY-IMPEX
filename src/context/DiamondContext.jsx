@@ -219,24 +219,31 @@ export const DiamondProvider = ({ children }) => {
     return updated;
   };
 
-  const assignWorker = async ({ barcode, workerId, assignedBy }) => {
-    const res = await apiService.assignDiamond({ barcode, workerId, assignedBy });
+  const assignWorker = async ({ diamondId, barcode, workerId, assignedBy }) => {
+    const res = await apiService.assignDiamond({ diamondId, barcode, workerId, assignedBy });
     setDiamonds((prev) => {
-      const updated = prev.map((d) => (d.barcode === barcode ? { ...d, ...res } : d));
+      const updated = prev.map((d) =>
+        (diamondId ? d.id === diamondId : d.barcode === barcode) ? { ...d, ...res } : d
+      );
       saveLocalCache(companies, workers, updated);
       return updated;
     });
-    showToast(`Diamond ${barcode} assigned to ${res.assignedWorkerName}!`);
+    showToast(`Diamond ${res.barcode || barcode} assigned to ${res.assignedWorkerName}!`);
     return res;
   };
 
-  const assignWorkersBatch = async ({ barcodes, workerId, assignedBy }) => {
-    const res = await apiService.assignDiamondsBatch({ barcodes, workerId, assignedBy });
+  const assignWorkersBatch = async ({ diamondIds, barcodes, workerId, assignedBy }) => {
+    const res = await apiService.assignDiamondsBatch({ diamondIds, barcodes, workerId, assignedBy });
+    const idSet = new Set((diamondIds || []).map(String));
     const barcodeSet = new Set((barcodes || []).map((b) => String(b).trim().toUpperCase()));
 
     setDiamonds((prev) => {
-      const updated = prev.map((d) =>
-        barcodeSet.has(String(d.barcode || '').trim().toUpperCase())
+      const updated = prev.map((d) => {
+        const isTarget = idSet.size > 0
+          ? idSet.has(String(d.id))
+          : barcodeSet.has(String(d.barcode || '').trim().toUpperCase());
+
+        return isTarget
           ? {
               ...d,
               assignedWorkerId: workerId,
@@ -244,8 +251,8 @@ export const DiamondProvider = ({ children }) => {
               assignedDate: new Date().toISOString().split('T')[0],
               status: 'ASSIGNED'
             }
-          : d
-      );
+          : d;
+      });
       saveLocalCache(companies, workers, updated);
       return updated;
     });
@@ -289,7 +296,11 @@ export const DiamondProvider = ({ children }) => {
   const verifyDiamond = async (verifyPayload) => {
     const res = await apiService.verifyDiamond(verifyPayload);
     setDiamonds((prev) => {
-      const updated = prev.map((d) => (d.barcode === verifyPayload.barcode ? { ...d, ...res } : d));
+      const updated = prev.map((d) =>
+        (verifyPayload.diamondId ? d.id === verifyPayload.diamondId : d.barcode === verifyPayload.barcode)
+          ? { ...d, ...res }
+          : d
+      );
       saveLocalCache(companies, workers, updated);
       return updated;
     });
@@ -303,11 +314,16 @@ export const DiamondProvider = ({ children }) => {
 
   const submitDiamondsToCompany = async (submissionPayload) => {
     const dispatchRecord = await apiService.submitDiamondsToCompany(submissionPayload);
+    const idSet = new Set((submissionPayload.diamondIds || []).map(String));
     const barcodeSet = new Set((submissionPayload.barcodes || []).map((b) => String(b).toUpperCase()));
 
     setDiamonds((prev) => {
-      const updated = prev.map((d) =>
-        barcodeSet.has(String(d.barcode || '').toUpperCase())
+      const updated = prev.map((d) => {
+        const isTarget = idSet.size > 0
+          ? idSet.has(String(d.id))
+          : barcodeSet.has(String(d.barcode || '').toUpperCase());
+
+        return isTarget
           ? {
             ...d,
             status: 'RETURNED',
@@ -315,8 +331,8 @@ export const DiamondProvider = ({ children }) => {
             challanNo: dispatchRecord.challanNo,
             receiverName: dispatchRecord.receiverName
           }
-          : d
-      );
+          : d;
+      });
       saveLocalCache(companies, workers, updated);
       return updated;
     });

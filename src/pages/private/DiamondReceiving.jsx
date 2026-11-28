@@ -31,7 +31,7 @@ const DiamondReceiving = () => {
 
   // 2. Individual Diamond Records state
   const [diamondsList, setDiamondsList] = useState([
-    { roughCutNo: '', barcode: '', weight: '', targetWeight: '', shape: '', remarks: '' },
+    { roughCutNo: '', barcode: '', weight: '', targetWeight: '', perotick: '', color: '', shape: '', remarks: '' },
   ]);
   const [totalItemsInput, setTotalItemsInput] = useState('');
 
@@ -48,6 +48,8 @@ const DiamondReceiving = () => {
           barcode: '',
           weight: '',
           targetWeight: '',
+          perotick: '',
+          color: '',
           shape: '',
           remarks: ''
         }));
@@ -62,7 +64,7 @@ const DiamondReceiving = () => {
     setDiamondsList((prev) => {
       const updated = [
         ...prev,
-        { roughCutNo: '', barcode: '', weight: '', targetWeight: '', shape: '', remarks: '' }
+        { roughCutNo: '', barcode: '', weight: '', targetWeight: '', perotick: '', color: '', shape: '', remarks: '' }
       ];
       setTotalItemsInput(updated.length.toString());
       return updated;
@@ -205,7 +207,7 @@ const DiamondReceiving = () => {
       if (d.targetWeight) {
         const targetNum = parseFloat(d.targetWeight);
         if (isNaN(targetNum) || targetNum <= 0 || targetNum > 500) {
-          setError(`Polished Weight (target carat weight) must be a valid number if entered (item #${i + 1})`);
+          setError(`Target Weight (target carat weight) must be a valid number if entered (item #${i + 1})`);
           return;
         }
       }
@@ -416,7 +418,7 @@ const DiamondReceiving = () => {
 
                 {parseFloat(totalTargetWeight) > 0 && (
                   <span className="badge rounded-pill px-2.5 py-1.5 fw-semibold bg-white text-primary border shadow-xs font-mono">
-                    Total Polished Wt: {totalTargetWeight} ct
+                    Total Target Wt: {totalTargetWeight} ct
                   </span>
                 )}
               </div>
@@ -443,29 +445,67 @@ const DiamondReceiving = () => {
               <option value="Asscher" />
             </datalist>
 
+            {/* Datalist for Perotick / Clarity Grades */}
+            <datalist id="perotickList">
+              <option value="VVS1" />
+              <option value="VVS2" />
+              <option value="VS1" />
+              <option value="VS2" />
+              <option value="SI1" />
+              <option value="SI2" />
+              <option value="SI3" />
+              <option value="I1" />
+              <option value="I2" />
+              <option value="IF" />
+              <option value="FL" />
+            </datalist>
+
+            {/* Datalist for Diamond Colour Grades */}
+            <datalist id="diamondColorsList">
+              <option value="D" />
+              <option value="E" />
+              <option value="F" />
+              <option value="G" />
+              <option value="H" />
+              <option value="I" />
+              <option value="J" />
+              <option value="White" />
+              <option value="Off White" />
+              <option value="LB" />
+              <option value="LC" />
+              <option value="TTLC" />
+              <option value="Fancy" />
+            </datalist>
+
             <div className="table-responsive rounded-3 border shadow-xs bg-white">
-              <table className="table table-bordered table-hover align-middle mb-0" style={{ minWidth: '980px', borderColor: '#E2E8F0' }}>
+              <table className="table table-bordered table-hover align-middle mb-0" style={{ minWidth: '1200px', borderColor: '#E2E8F0' }}>
                 <thead style={{ backgroundColor: '#F1F5F9', borderBottom: '2px solid #CBD5E1' }}>
                   <tr>
                     <th className="text-center py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '46px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#475569', backgroundColor: '#F1F5F9' }}>
                       #
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '160px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '150px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
                       Rough.No / Cut.No
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '190px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '175px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
                       Barcode Number <span className="text-danger">*</span>
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '170px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '155px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
                       Rough Weight <span className="text-danger">*</span>
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '160px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
-                      Polished Weight
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '150px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                      Target Weight
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '160px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '130px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                      Perotick
+                    </th>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '135px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                      Diamond Colour
+                    </th>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '135px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
                       Diamond Shape
                     </th>
-                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ minWidth: '180px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
+                    <th className="py-2.5 text-uppercase fw-bold text-nowrap" style={{ minWidth: '160px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#0A192F', backgroundColor: '#F1F5F9' }}>
                       Individual Remarks
                     </th>
                     <th className="text-center py-2.5 text-uppercase fw-bold text-nowrap" style={{ width: '50px', fontSize: '0.75rem', letterSpacing: '0.04em', color: '#475569', backgroundColor: '#F1F5F9' }}>
@@ -531,11 +571,36 @@ const DiamondReceiving = () => {
                             value={item.targetWeight}
                             onChange={(e) => handleRowChange(idx, 'targetWeight', e.target.value)}
                             style={{ height: '36px', borderColor: '#CBD5E1' }}
+                            title="Target Weight (in carats)"
                           />
                           <span className="input-group-text bg-light text-muted px-2 small fw-medium" style={{ height: '36px', borderColor: '#CBD5E1' }}>
                             ct
                           </span>
                         </div>
+                      </td>
+                      <td className="py-2">
+                        <input
+                          type="text"
+                          list="perotickList"
+                          className="form-control form-control-sm shadow-none font-mono fw-semibold text-uppercase"
+                          placeholder="e.g. VVS1"
+                          value={item.perotick || ''}
+                          onChange={(e) => handleRowChange(idx, 'perotick', e.target.value)}
+                          style={{ height: '36px', borderColor: '#CBD5E1' }}
+                          title="Perotick (Purity / Clarity)"
+                        />
+                      </td>
+                      <td className="py-2">
+                        <input
+                          type="text"
+                          list="diamondColorsList"
+                          className="form-control form-control-sm shadow-none font-mono fw-semibold text-uppercase"
+                          placeholder="e.g. D, White"
+                          value={item.color || ''}
+                          onChange={(e) => handleRowChange(idx, 'color', e.target.value)}
+                          style={{ height: '36px', borderColor: '#CBD5E1' }}
+                          title="Diamond Colour"
+                        />
                       </td>
                       <td className="py-2">
                         <input
@@ -594,7 +659,7 @@ const DiamondReceiving = () => {
                     <td className="py-2.5 text-primary small">
                       {parseFloat(totalTargetWeight) > 0 ? `${totalTargetWeight} ct` : '—'}
                     </td>
-                    <td colSpan="3" className="py-2.5 text-muted small text-end pe-3">
+                    <td colSpan="5" className="py-2.5 text-muted small text-end pe-3">
                       {masterWeightNum > 0 && (
                         <span>Batch Total Weight: <strong className="text-navy">{masterWeightNum.toFixed(3)} ct</strong></span>
                       )}

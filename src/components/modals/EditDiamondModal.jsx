@@ -25,6 +25,8 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
     weight: '',
     targetWeight: '',
     actualWeight: '',
+    perotick: '',
+    color: '',
     editReason: ''
   });
 
@@ -42,6 +44,8 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
         weight: diamond.weight !== undefined && diamond.weight !== null ? String(diamond.weight) : '',
         targetWeight: diamond.targetWeight !== undefined && diamond.targetWeight !== null ? String(diamond.targetWeight) : '',
         actualWeight: diamond.actualWeight !== undefined && diamond.actualWeight !== null ? String(diamond.actualWeight) : '',
+        perotick: diamond.perotick ?? '',
+        color: diamond.color ?? diamond.diamondColor ?? '',
         editReason: ''
       });
       setErrors({});
@@ -131,6 +135,8 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
         weight: parseFloat(formData.weight),
         targetWeight: formData.targetWeight ? parseFloat(formData.targetWeight) : null,
         actualWeight: formData.actualWeight ? parseFloat(formData.actualWeight) : null,
+        perotick: formData.perotick ? String(formData.perotick).trim().toUpperCase() : '',
+        color: formData.color ? String(formData.color).trim().toUpperCase() : '',
         status: diamond.status,
         remarks: diamond.remarks,
         editReason: formData.editReason || 'Typo / specification detail correction'
@@ -349,6 +355,66 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
               <span className="input-group-text small bg-light text-muted">ct</span>
             </div>
             {errors.actualWeight && <div className="text-danger small mt-1">{errors.actualWeight}</div>}
+          </div>
+
+          {/* Perotick (Purity / Clarity) */}
+          <div className="col-12 col-md-6">
+            <label className="form-label small fw-semibold text-dark mb-1 d-flex align-items-center gap-1">
+              <Sparkles size={14} className="text-muted" /> Perotick (Purity / Clarity)
+            </label>
+            <input
+              type="text"
+              list="editPerotickList"
+              className="form-control font-mono text-uppercase"
+              value={formData.perotick}
+              onChange={(e) => handleChange('perotick', e.target.value)}
+              placeholder="e.g. VVS1, VS2, SI1"
+              style={{ fontSize: '0.88rem' }}
+            />
+            <datalist id="editPerotickList">
+              <option value="VVS1" />
+              <option value="VVS2" />
+              <option value="VS1" />
+              <option value="VS2" />
+              <option value="SI1" />
+              <option value="SI2" />
+              <option value="SI3" />
+              <option value="I1" />
+              <option value="I2" />
+              <option value="IF" />
+              <option value="FL" />
+            </datalist>
+          </div>
+
+          {/* Diamond Colour */}
+          <div className="col-12 col-md-6">
+            <label className="form-label small fw-semibold text-dark mb-1 d-flex align-items-center gap-1">
+              <Sparkles size={14} className="text-muted" /> Diamond Colour
+            </label>
+            <input
+              type="text"
+              list="editColorsList"
+              className="form-control font-mono text-uppercase"
+              value={formData.color}
+              onChange={(e) => handleChange('color', e.target.value)}
+              placeholder="e.g. D, E, White, LB"
+              style={{ fontSize: '0.88rem' }}
+            />
+            <datalist id="editColorsList">
+              <option value="D" />
+              <option value="E" />
+              <option value="F" />
+              <option value="G" />
+              <option value="H" />
+              <option value="I" />
+              <option value="J" />
+              <option value="White" />
+              <option value="Off White" />
+              <option value="LB" />
+              <option value="LC" />
+              <option value="TTLC" />
+              <option value="Fancy" />
+            </datalist>
           </div>
 
           {/* Reason / Correction Note */}

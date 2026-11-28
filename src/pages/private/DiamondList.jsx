@@ -60,9 +60,11 @@ const DiamondList = () => {
       const matchBarcode = String(d.barcode || '').toLowerCase().includes(q);
       const matchRough = d.roughCutNo && String(d.roughCutNo).toLowerCase().includes(q);
       const matchSerial = d.serialNo && String(d.serialNo).toLowerCase().includes(q);
+      const matchPerotick = d.perotick && String(d.perotick).toLowerCase().includes(q);
+      const matchColor = (d.color || d.diamondColor) && String(d.color || d.diamondColor).toLowerCase().includes(q);
       const matchComp = String(d.companyName || '').toLowerCase().includes(q);
       const matchWorker = d.assignedWorkerName && String(d.assignedWorkerName).toLowerCase().includes(q);
-      if (!matchBarcode && !matchRough && !matchSerial && !matchComp && !matchWorker) return false;
+      if (!matchBarcode && !matchRough && !matchSerial && !matchPerotick && !matchColor && !matchComp && !matchWorker) return false;
     }
     if (fromDate && d.receivedDate < fromDate) return false;
     if (toDate && d.receivedDate > toDate) return false;
@@ -314,6 +316,7 @@ const DiamondList = () => {
                 <th>Company</th>
                 <th>Shape</th>
                 <th>Orig Weight</th>
+                <th>Target Wt</th>
                 <th>Actual Weight</th>
                 <th>Received Date</th>
                 <th>Assigned Worker</th>
@@ -324,7 +327,7 @@ const DiamondList = () => {
             <tbody>
               {totalCount === 0 ? (
                 <tr>
-                  <td colSpan="10" className="text-center py-4 text-muted">
+                  <td colSpan="11" className="text-center py-4 text-muted">
                     No diamond records found matching your filter criteria.
                   </td>
                 </tr>
@@ -338,7 +341,7 @@ const DiamondList = () => {
                       <span className="font-heading fw-bold text-navy fs-6" style={{ color: '#0A192F' }}>
                         {d.barcode}
                       </span>
-                      {(d.roughCutNo || d.serialNo) ? (
+                      {(d.roughCutNo || d.serialNo || d.perotick || d.color || d.diamondColor) ? (
                         <div className="mt-1 d-flex flex-wrap gap-1">
                           {d.roughCutNo && (
                             <span
@@ -368,6 +371,36 @@ const DiamondList = () => {
                               Sr: #{d.serialNo}
                             </span>
                           )}
+                          {d.perotick && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#EDE9FE',
+                                color: '#5B21B6',
+                                border: '1px solid #DDD6FE',
+                                fontSize: '0.70rem',
+                                fontWeight: 600
+                              }}
+                              title="Perotick (Purity / Clarity)"
+                            >
+                              P: {d.perotick}
+                            </span>
+                          )}
+                          {(d.color || d.diamondColor) && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#E0F2FE',
+                                color: '#0369A1',
+                                border: '1px solid #BAE6FD',
+                                fontSize: '0.70rem',
+                                fontWeight: 600
+                              }}
+                              title="Diamond Colour"
+                            >
+                              C: {d.color || d.diamondColor}
+                            </span>
+                          )}
                         </div>
                       ) : null}
                     </td>
@@ -376,8 +409,9 @@ const DiamondList = () => {
                       <span className="badge bg-light text-navy border ms-2">{d.companyCode}</span>
                     </td>
                     <td className="small">{d.shape || d.size || '-'}</td>
-                    <td className="fw-semibold">{d.weight} ct</td>
-                    <td className="small">{d.actualWeight ? `${d.actualWeight} ct` : '-'}</td>
+                    <td className="fw-semibold font-mono">{d.weight} ct</td>
+                    <td className="small font-mono text-primary fw-semibold">{d.targetWeight ? `${d.targetWeight} ct` : '-'}</td>
+                    <td className="small font-mono">{d.actualWeight ? `${d.actualWeight} ct` : '-'}</td>
                     <td className="small text-muted">{d.receivedDate}</td>
                     <td>
                       {d.assignedWorkerName ? (

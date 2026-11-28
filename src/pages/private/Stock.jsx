@@ -53,6 +53,8 @@ const Stock = () => {
         return (
           String(d.barcode || '').toLowerCase().includes(q) ||
           (d.roughCutNo && String(d.roughCutNo).toLowerCase().includes(q)) ||
+          (d.perotick && String(d.perotick).toLowerCase().includes(q)) ||
+          ((d.color || d.diamondColor) && String(d.color || d.diamondColor).toLowerCase().includes(q)) ||
           String(d.companyName || '').toLowerCase().includes(q) ||
           (d.assignedWorkerName && String(d.assignedWorkerName).toLowerCase().includes(q))
         );
@@ -245,20 +247,52 @@ const Stock = () => {
                     </td>
                     <td>
                       <span className="font-heading fw-bold text-navy">{d.barcode}</span>
-                      {d.roughCutNo ? (
-                        <div className="mt-0.5">
-                          <span
-                            className="badge font-mono rounded-pill px-2 py-0.5"
-                            style={{
-                              backgroundColor: '#F1F5F9',
-                              color: '#334155',
-                              border: '1px solid #CBD5E1',
-                              fontSize: '0.7rem',
-                              fontWeight: 600
-                            }}
-                          >
-                            Rough: #{d.roughCutNo}
-                          </span>
+                      {(d.roughCutNo || d.perotick || d.color || d.diamondColor) ? (
+                        <div className="mt-0.5 d-flex flex-wrap gap-1">
+                          {d.roughCutNo && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#F1F5F9',
+                                color: '#334155',
+                                border: '1px solid #CBD5E1',
+                                fontSize: '0.7rem',
+                                fontWeight: 600
+                              }}
+                            >
+                              Rough: #{d.roughCutNo}
+                            </span>
+                          )}
+                          {d.perotick && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#EDE9FE',
+                                color: '#5B21B6',
+                                border: '1px solid #DDD6FE',
+                                fontSize: '0.7rem',
+                                fontWeight: 600
+                              }}
+                              title="Perotick (Purity / Clarity)"
+                            >
+                              P: {d.perotick}
+                            </span>
+                          )}
+                          {(d.color || d.diamondColor) && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#E0F2FE',
+                                color: '#0369A1',
+                                border: '1px solid #BAE6FD',
+                                fontSize: '0.7rem',
+                                fontWeight: 600
+                              }}
+                              title="Diamond Colour"
+                            >
+                              C: {d.color || d.diamondColor}
+                            </span>
+                          )}
                         </div>
                       ) : null}
                     </td>

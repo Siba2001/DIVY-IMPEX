@@ -95,7 +95,9 @@ const DepositVerification = () => {
     }
 
     setScannedDiamond(d);
-    setActualWeight(d.actualWeight ? String(d.actualWeight) : String((d.weight - 0.015).toFixed(3)));
+    setActualWeight(
+      d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
+    );
   };
 
   const handleScanOrSearch = (e) => {
@@ -139,7 +141,9 @@ const DepositVerification = () => {
     }
 
     setScannedDiamond(matched);
-    setActualWeight(matched.actualWeight ? String(matched.actualWeight) : String((matched.weight - 0.015).toFixed(3)));
+    setActualWeight(
+      matched.actualWeight ? String(matched.actualWeight) : (matched.targetWeight ? String(matched.targetWeight) : String((matched.weight - 0.015).toFixed(3)))
+    );
   };
 
   const origW = scannedDiamond ? parseFloat(scannedDiamond.weight) : 0;
@@ -161,6 +165,7 @@ const DepositVerification = () => {
 
     try {
       await verifyDiamond({
+        diamondId: scannedDiamond.id,
         barcode: scannedDiamond.barcode,
         actualWeight: parseFloat(actualWeight),
         isApproved,
@@ -369,22 +374,58 @@ const DepositVerification = () => {
                 </div>
 
                 <div className="row g-3 mb-4">
-                  <div className="col-6 col-md-6">
+                  <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Client Company</span>
                     <span className="fw-bold text-dark">{scannedDiamond.companyName} ({scannedDiamond.companyCode})</span>
                   </div>
-                  <div className="col-6 col-md-6">
+                  <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Diamond Shape</span>
-                    <span className="fw-semibold text-dark">{scannedDiamond.shape || scannedDiamond.size}</span>
+                    <span className="fw-semibold text-dark">{scannedDiamond.shape || scannedDiamond.size || '-'}</span>
                   </div>
-                  <div className="col-6 col-md-6">
+                  <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Original Weight</span>
-                    <span className="fw-bold text-primary fs-5">{scannedDiamond.weight} ct</span>
+                    <span className="fw-bold text-navy fs-5 font-mono">{scannedDiamond.weight} ct</span>
                   </div>
-                  <div className="col-6 col-md-6">
+                  <div className="col-6 col-md-4">
+                    <span className="text-muted small d-block">Target Weight</span>
+                    <span className="fw-bold text-primary fs-5 font-mono">
+                      {scannedDiamond.targetWeight ? `${scannedDiamond.targetWeight} ct` : '—'}
+                    </span>
+                  </div>
+                  <div className="col-6 col-md-4">
+                    <span className="text-muted small d-block">Actual Scale Weight</span>
+                    <span className="fw-bold text-success fs-5 font-mono">
+                      {scannedDiamond.actualWeight
+                        ? `${scannedDiamond.actualWeight} ct`
+                        : (actualWeight ? `${parseFloat(actualWeight).toFixed(3)} ct` : '—')}
+                    </span>
+                  </div>
+                  <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Assigned Artisan</span>
                     <span className="fw-semibold text-dark">{scannedDiamond.assignedWorkerName || 'Unassigned'}</span>
                   </div>
+                  {(scannedDiamond.perotick || scannedDiamond.color || scannedDiamond.diamondColor) && (
+                    <div className="col-12 pt-2 border-top">
+                      <div className="d-flex flex-wrap gap-3 align-items-center">
+                        {scannedDiamond.perotick && (
+                          <div className="d-flex align-items-center">
+                            <span className="text-muted small me-1.5 fw-semibold">Perotick:</span>
+                            <span className="badge bg-white text-navy border font-mono fw-bold px-2.5 py-1">
+                              {scannedDiamond.perotick}
+                            </span>
+                          </div>
+                        )}
+                        {(scannedDiamond.color || scannedDiamond.diamondColor) && (
+                          <div className="d-flex align-items-center">
+                            <span className="text-muted small me-1.5 fw-semibold">Diamond Colour:</span>
+                            <span className="badge bg-white text-navy border font-mono fw-bold px-2.5 py-1">
+                              {scannedDiamond.color || scannedDiamond.diamondColor}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Actual Scale Weight Input */}
@@ -399,7 +440,7 @@ const DepositVerification = () => {
                       <input
                         type="number"
                         step="0.001"
-                        className="form-control form-control-lg fw-bold text-navy"
+                        className="form-control form-control-lg fw-bold text-navy font-mono"
                         placeholder="e.g. 1.240"
                         value={actualWeight}
                         onChange={(e) => setActualWeight(e.target.value)}
@@ -408,11 +449,21 @@ const DepositVerification = () => {
                     </div>
 
                     <div className="col-12 col-md-6">
-                      <div className="p-3 bg-light rounded-3 text-center border">
-                        <span className="text-muted small d-block">Weight Loss Difference</span>
-                        <span className={`fw-bold fs-5 ${isMajorWeightMismatch ? 'text-danger' : 'text-success'}`}>
-                          {weightDiff} ct ({percentLoss}%)
-                        </span>
+                      <div className="p-2.5 bg-light rounded-3 border">
+                        <div className="d-flex justify-content-between align-items-center mb-1">
+                          <span className="text-muted small">Loss vs Rough:</span>
+                          <span className={`fw-bold font-mono ${isMajorWeightMismatch ? 'text-danger' : 'text-success'}`}>
+                            {weightDiff} ct ({percentLoss}%)
+                          </span>
+                        </div>
+                        {scannedDiamond.targetWeight && (
+                          <div className="d-flex justify-content-between align-items-center pt-1 border-top">
+                            <span className="text-muted small">Diff vs Target ({scannedDiamond.targetWeight} ct):</span>
+                            <span className={`fw-bold font-mono ${(actW - parseFloat(scannedDiamond.targetWeight)) >= 0 ? 'text-success' : 'text-warning'}`}>
+                              {(actW - parseFloat(scannedDiamond.targetWeight)) > 0 ? `+${(actW - parseFloat(scannedDiamond.targetWeight)).toFixed(3)}` : (actW - parseFloat(scannedDiamond.targetWeight)).toFixed(3)} ct
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -491,7 +542,8 @@ const DepositVerification = () => {
                   <tr>
                     <th>Barcode</th>
                     <th>Worker</th>
-                    <th>Orig Weight</th>
+                    <th>Rough Wt</th>
+                    <th>Target Wt</th>
                     <th>Status</th>
                     <th className="text-end">Inspect</th>
                   </tr>
@@ -499,7 +551,7 @@ const DepositVerification = () => {
                 <tbody>
                   {pendingDeposits.length === 0 ? (
                     <tr>
-                      <td colSpan="5" className="text-center py-4 text-muted">
+                      <td colSpan="6" className="text-center py-4 text-muted">
                         No pending deposits in queue.
                       </td>
                     </tr>
@@ -508,9 +560,15 @@ const DepositVerification = () => {
                       <tr key={d.id}>
                         <td>
                           <span className="font-heading fw-bold text-navy">{d.barcode}</span>
+                          {d.roughCutNo ? (
+                            <span className="badge bg-light text-secondary border ms-1 font-mono small" style={{ fontSize: '0.7rem' }}>
+                              #{d.roughCutNo}
+                            </span>
+                          ) : null}
                         </td>
                         <td className="small">{d.assignedWorkerName}</td>
-                        <td className="fw-semibold">{d.weight} ct</td>
+                        <td className="fw-semibold font-mono">{d.weight} ct</td>
+                        <td className="fw-semibold text-primary font-mono">{d.targetWeight ? `${d.targetWeight} ct` : '—'}</td>
                         <td>
                           <Badge status={d.status} />
                         </td>
@@ -520,7 +578,9 @@ const DepositVerification = () => {
                             onClick={() => {
                               setInputBarcode(d.barcode);
                               setScannedDiamond(d);
-                              setActualWeight(String((d.weight - 0.015).toFixed(3)));
+                              setActualWeight(
+                                d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
+                              );
                             }}
                           >
                             Verify

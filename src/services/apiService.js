@@ -555,6 +555,9 @@ export const apiService = {
         scaleWeight: item.scaleWeight ? parseFloat(item.scaleWeight) : parseFloat(item.weight),
         targetWeight: item.targetWeight ? parseFloat(item.targetWeight) : null,
         actualWeight: null,
+        perotick: item.perotick ? String(item.perotick).trim().toUpperCase() : '',
+        color: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
+        diamondColor: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
         receivedDate: receivedDate || new Date().toISOString().split('T')[0],
         receivedBy: receivedBy || 'Supervisor',
         assignedWorkerId: null,
@@ -575,7 +578,9 @@ export const apiService = {
       const serialLog = cleanSerial ? `Sr: #${cleanSerial}, ` : '';
       const batchLog = cleanBatchWeight ? `Batch Wt: ${cleanBatchWeight} ct, ` : '';
       const weightLog = `${serialLog}${batchLog}Kacha Wt: ${newDiamond.weight} ct` +
-        (newDiamond.targetWeight ? `, Teyar Wt: ${newDiamond.targetWeight} ct` : '') +
+        (newDiamond.targetWeight ? `, Target Wt: ${newDiamond.targetWeight} ct` : '') +
+        (newDiamond.perotick ? `, Perotick: ${newDiamond.perotick}` : '') +
+        (newDiamond.color ? `, Colour: ${newDiamond.color}` : '') +
         (roughCutVal ? `, Rough No: ${roughCutVal}` : '') +
         (shapeVal ? `, Shape: ${shapeVal}` : '');
 
@@ -645,6 +650,9 @@ export const apiService = {
       ...(diamondData.weight !== undefined ? { weight: parseFloat(diamondData.weight) || 0 } : {}),
       ...(diamondData.targetWeight !== undefined ? { targetWeight: diamondData.targetWeight ? parseFloat(diamondData.targetWeight) : null } : {}),
       ...(diamondData.actualWeight !== undefined ? { actualWeight: diamondData.actualWeight ? parseFloat(diamondData.actualWeight) : null } : {}),
+      ...(diamondData.perotick !== undefined ? { perotick: String(diamondData.perotick).trim().toUpperCase() } : {}),
+      ...(diamondData.color !== undefined ? { color: String(diamondData.color).trim().toUpperCase(), diamondColor: String(diamondData.color).trim().toUpperCase() } : {}),
+      ...(diamondData.diamondColor !== undefined && diamondData.color === undefined ? { color: String(diamondData.diamondColor).trim().toUpperCase(), diamondColor: String(diamondData.diamondColor).trim().toUpperCase() } : {}),
       ...(diamondData.remarks !== undefined ? { remarks: diamondData.remarks } : {}),
       ...(diamondData.status !== undefined ? { status: diamondData.status } : {})
     };
@@ -692,19 +700,21 @@ export const apiService = {
     return updated;
   },
 
-  assignDiamond: async ({ barcode, workerId, assignedBy }) => {
+  assignDiamond: async ({ diamondId, barcode, workerId, assignedBy }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const workers = getItem(STORAGE_KEYS.WORKERS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamonds.find((d) => d.barcode === barcode);
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => d.barcode === barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const worker = workers.find((w) => w.id === workerId);
     if (!worker) throw new Error('Worker not found');
 
     if (diamond.assignedWorkerId && diamond.status !== 'RECEIVED' && diamond.status !== 'REWORK') {
-      throw new Error(`Diamond ${barcode} is already assigned to ${diamond.assignedWorkerName}!`);
+      throw new Error(`Diamond ${diamond.barcode} is already assigned to ${diamond.assignedWorkerName}!`);
     }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
@@ -734,12 +744,12 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('assignDiamond', { barcode, workerId, assignedBy });
+    fireGasBackground('assignDiamond', { diamondId: diamond.id, barcode: diamond.barcode, workerId, assignedBy });
 
     return diamond;
   },
 
-  assignDiamondsBatch: async ({ barcodes, workerId, assignedBy }) => {
+  assignDiamondsBatch: async ({ diamondIds, barcodes, workerId, assignedBy }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const workers = getItem(STORAGE_KEYS.WORKERS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
@@ -747,16 +757,23 @@ export const apiService = {
     const worker = workers.find((w) => w.id === workerId);
     if (!worker) throw new Error('Worker not found');
 
+    const idSet = new Set((diamondIds || []).map(String));
     const cleanBarcodes = (barcodes || []).map((b) => String(b).trim().toUpperCase());
-    if (cleanBarcodes.length === 0) throw new Error('No diamonds selected for assignment');
-
     const barcodeSet = new Set(cleanBarcodes);
+
+    if (idSet.size === 0 && cleanBarcodes.length === 0) {
+      throw new Error('No diamonds selected for assignment');
+    }
+
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
     const assignedList = [];
 
     diamonds.forEach((diamond) => {
-      const bc = String(diamond.barcode || '').trim().toUpperCase();
-      if (barcodeSet.has(bc)) {
+      const match = idSet.size > 0
+        ? idSet.has(String(diamond.id))
+        : barcodeSet.has(String(diamond.barcode || '').trim().toUpperCase());
+
+      if (match) {
         diamond.assignedWorkerId = worker.id;
         diamond.assignedWorkerName = worker.name;
         diamond.assignedDate = isoDate;
@@ -784,7 +801,12 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('assignDiamondsBatch', { barcodes: cleanBarcodes, workerId, assignedBy });
+    fireGasBackground('assignDiamondsBatch', {
+      diamondIds: Array.from(idSet),
+      barcodes: cleanBarcodes,
+      workerId,
+      assignedBy
+    });
 
     return {
       assignedCount: assignedList.length,
@@ -903,11 +925,13 @@ export const apiService = {
     return diamond;
   },
 
-  verifyDiamond: async ({ barcode, actualWeight, isApproved, verifiedBy, remarks }) => {
+  verifyDiamond: async ({ diamondId, barcode, actualWeight, isApproved, verifiedBy, remarks }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamonds.find((d) => d.barcode === barcode);
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => d.barcode === barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
@@ -936,7 +960,7 @@ export const apiService = {
       performedBy: verifiedBy || 'QC Supervisor',
       date: dateStr,
       time: timeStr,
-      remarks: `Orig Weight: ${diamond.weight} ct, Actual: ${actualWeight} ct. Diff: ${(diamond.weight - actualWeight).toFixed(3)} ct.`
+      remarks: `Orig Weight: ${diamond.weight} ct${diamond.targetWeight ? `, Target: ${diamond.targetWeight} ct` : ''}, Actual: ${actualWeight} ct. Diff: ${(diamond.weight - actualWeight).toFixed(3)} ct.`
     });
 
     histories.unshift({
@@ -957,7 +981,7 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('verifyDiamond', { barcode, actualWeight, isApproved, verifiedBy, remarks });
+    fireGasBackground('verifyDiamond', { diamondId: diamond.id, barcode: diamond.barcode, actualWeight, isApproved, verifiedBy, remarks });
 
     return diamond;
   },
@@ -1162,7 +1186,7 @@ export const apiService = {
     return getItem(STORAGE_KEYS.DISPATCHES) || [];
   },
 
-  submitDiamondsToCompany: async ({ companyId, barcodes, challanNo, dispatchDate, receiverName, remarks, dispatchedBy }) => {
+  submitDiamondsToCompany: async ({ companyId, diamondIds, barcodes, challanNo, dispatchDate, receiverName, remarks, dispatchedBy }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const companies = getItem(STORAGE_KEYS.COMPANIES);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
@@ -1175,8 +1199,11 @@ export const apiService = {
     const effectiveDispatchedBy = dispatchedBy || 'Dispatch Supervisor';
     const effectiveReceiver = (receiverName || '').trim() || (company?.contactPerson || 'Authorized Representative');
 
+    const idSet = new Set((diamondIds || []).map(String));
     const barcodeSet = new Set((barcodes || []).map((b) => String(b).toUpperCase()));
-    const targetDiamonds = diamonds.filter((d) => barcodeSet.has(String(d.barcode || '').toUpperCase()));
+    const targetDiamonds = diamonds.filter((d) =>
+      idSet.size > 0 ? idSet.has(String(d.id)) : barcodeSet.has(String(d.barcode || '').toUpperCase())
+    );
 
     if (targetDiamonds.length === 0) {
       throw new Error('No valid diamonds selected for company submission');
@@ -1234,6 +1261,7 @@ export const apiService = {
       dispatchedBy: effectiveDispatchedBy,
       remarks: remarks || '',
       barcodes: targetDiamonds.map((d) => d.barcode),
+      diamondIds: targetDiamonds.map((d) => d.id),
       diamonds: snapshots
     };
 

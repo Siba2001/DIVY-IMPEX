@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PrivateLayout from '../../layouts/PrivateLayout';
 import Badge from '../../components/common/Badge';
@@ -10,20 +10,16 @@ import {
   AlertCircle,
   Search,
   X,
-  CheckSquare,
-  Square,
   Layers,
   Scale,
   Briefcase,
   ChevronDown,
   ChevronUp,
-  Filter,
-  Check,
   PackageCheck
 } from 'lucide-react';
 
 const WorkerAssignment = () => {
-  const { diamonds, companies, workers, assignWorker, assignWorkersBatch } = useDiamonds();
+  const { diamonds = [], companies = [], workers = [], assignWorker, assignWorkersBatch } = useDiamonds();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
 
@@ -32,9 +28,13 @@ const WorkerAssignment = () => {
   const [selectedProcess, setSelectedProcess] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL'); // ALL, RECEIVED, REWORK
   const [diamondSearch, setDiamondSearch] = useState('');
-  const [selectedBarcodes, setSelectedBarcodes] = useState(() => {
+  const [selectedDiamondIds, setSelectedDiamondIds] = useState(() => {
     const initialBc = searchParams.get('barcode');
-    return initialBc ? [initialBc] : [];
+    if (initialBc && diamonds && diamonds.length > 0) {
+      const match = diamonds.find((d) => String(d.barcode || '').toUpperCase() === initialBc.toUpperCase());
+      return match ? [match.id] : [];
+    }
+    return [];
   });
   const [selectedWorkerId, setSelectedWorkerId] = useState('');
   const [assignedSearch, setAssignedSearch] = useState('');
@@ -96,8 +96,12 @@ const WorkerAssignment = () => {
     );
   });
 
-  // 3. Selected diamonds list & calculated stats
-  const selectedDiamondsList = diamonds.filter((d) => selectedBarcodes.includes(d.barcode));
+  // 3. Selected diamonds list & calculated stats (keyed by unique diamond ID)
+  const selectedDiamondsList = useMemo(() => {
+    const idSet = new Set(selectedDiamondIds);
+    return diamonds.filter((d) => idSet.has(d.id));
+  }, [diamonds, selectedDiamondIds]);
+
   const totalSelectedWeight = selectedDiamondsList.reduce(
     (acc, d) => acc + (parseFloat(d.weight) || 0),
     0
@@ -115,33 +119,33 @@ const WorkerAssignment = () => {
       ['ASSIGNED', 'IN PROGRESS'].includes(d.status)
   );
 
-  // Selection toggle handlers
-  const handleToggleBarcode = (barcode) => {
-    setSelectedBarcodes((prev) =>
-      prev.includes(barcode) ? prev.filter((b) => b !== barcode) : [...prev, barcode]
+  // Selection toggle handlers (keyed by unique diamond ID)
+  const handleToggleDiamond = (diamondId) => {
+    setSelectedDiamondIds((prev) =>
+      prev.includes(diamondId) ? prev.filter((id) => id !== diamondId) : [...prev, diamondId]
     );
   };
 
   const handleSelectAllFiltered = () => {
-    const filteredBarcodes = filteredAssignableDiamonds.map((d) => d.barcode);
-    const allSelected = filteredBarcodes.every((bc) => selectedBarcodes.includes(bc));
+    const filteredIds = filteredAssignableDiamonds.map((d) => d.id);
+    const allSelected = filteredIds.every((id) => selectedDiamondIds.includes(id));
 
     if (allSelected) {
       // Deselect all filtered
-      setSelectedBarcodes((prev) => prev.filter((bc) => !filteredBarcodes.includes(bc)));
+      setSelectedDiamondIds((prev) => prev.filter((id) => !filteredIds.includes(id)));
     } else {
       // Select all filtered (merge unique)
-      setSelectedBarcodes((prev) => Array.from(new Set([...prev, ...filteredBarcodes])));
+      setSelectedDiamondIds((prev) => Array.from(new Set([...prev, ...filteredIds])));
     }
   };
 
   const handleClearAllSelected = () => {
-    setSelectedBarcodes([]);
+    setSelectedDiamondIds([]);
   };
 
-  const handleRemoveSingle = (barcode, e) => {
+  const handleRemoveSingle = (diamondId, e) => {
     if (e) e.stopPropagation();
-    setSelectedBarcodes((prev) => prev.filter((b) => b !== barcode));
+    setSelectedDiamondIds((prev) => prev.filter((id) => id !== diamondId));
   };
 
   // Barcode scanner / Enter key handler: scan barcode to instantly add to selection
@@ -151,20 +155,25 @@ const WorkerAssignment = () => {
       const val = diamondSearch.trim().toUpperCase();
       if (!val) return;
 
-      const found = assignableDiamonds.find(
+      const matching = assignableDiamonds.filter(
         (d) => String(d.barcode).toUpperCase() === val
       );
 
-      if (found) {
-        if (!selectedBarcodes.includes(found.barcode)) {
-          setSelectedBarcodes((prev) => [...prev, found.barcode]);
-          setSuccess(`Added barcode ${found.barcode} to selection.`);
+      if (matching.length === 1) {
+        const found = matching[0];
+        if (!selectedDiamondIds.includes(found.id)) {
+          setSelectedDiamondIds((prev) => [...prev, found.id]);
+          setSuccess(`Added barcode ${found.barcode}${found.roughCutNo ? ` (Rough #${found.roughCutNo})` : ''} to selection.`);
           setTimeout(() => setSuccess(''), 2500);
         } else {
           setError(`Barcode ${found.barcode} is already in the selected list.`);
           setTimeout(() => setError(''), 2500);
         }
         setDiamondSearch('');
+      } else if (matching.length > 1) {
+        setIsDropdownOpen(true);
+        setSuccess(`Multiple diamonds found with barcode "${val}". Please select the desired stone from the list below.`);
+        setTimeout(() => setSuccess(''), 3500);
       } else {
         setError(`Barcode "${val}" not found in unassigned/rework list.`);
         setTimeout(() => setError(''), 3000);
@@ -178,7 +187,7 @@ const WorkerAssignment = () => {
     setError('');
     setSuccess('');
 
-    if (selectedBarcodes.length === 0) {
+    if (selectedDiamondIds.length === 0) {
       setError('Please select at least one diamond to assign.');
       return;
     }
@@ -189,16 +198,22 @@ const WorkerAssignment = () => {
 
     setIsSubmitting(true);
     try {
-      if (selectedBarcodes.length === 1) {
+      const selectedDiamonds = diamonds.filter((d) => selectedDiamondIds.includes(d.id));
+      const barcodes = selectedDiamonds.map((d) => d.barcode);
+
+      if (selectedDiamondIds.length === 1) {
+        const singleDiamond = selectedDiamonds[0];
         const res = await assignWorker({
-          barcode: selectedBarcodes[0],
+          diamondId: singleDiamond.id,
+          barcode: singleDiamond.barcode,
           workerId: selectedWorkerId,
           assignedBy: user?.name || 'Supervisor Admin'
         });
-        setSuccess(`Successfully assigned Diamond ${res.barcode} to ${res.assignedWorkerName}!`);
+        setSuccess(`Successfully assigned Diamond ${res.barcode || singleDiamond.barcode} to ${res.assignedWorkerName}!`);
       } else {
         const res = await assignWorkersBatch({
-          barcodes: selectedBarcodes,
+          diamondIds: selectedDiamondIds,
+          barcodes: barcodes,
           workerId: selectedWorkerId,
           assignedBy: user?.name || 'Supervisor Admin'
         });
@@ -207,7 +222,7 @@ const WorkerAssignment = () => {
         );
       }
 
-      setSelectedBarcodes([]);
+      setSelectedDiamondIds([]);
       setDiamondSearch('');
     } catch (err) {
       setError(err.message || 'Failed to assign diamonds.');
@@ -237,7 +252,7 @@ const WorkerAssignment = () => {
 
   const isAllFilteredSelected =
     filteredAssignableDiamonds.length > 0 &&
-    filteredAssignableDiamonds.every((d) => selectedBarcodes.includes(d.barcode));
+    filteredAssignableDiamonds.every((d) => selectedDiamondIds.includes(d.id));
 
   return (
     <PrivateLayout title="Worker Diamond Assignment">
@@ -328,9 +343,9 @@ const WorkerAssignment = () => {
                 </div>
               </div>
 
-              {selectedBarcodes.length > 0 && (
+              {selectedDiamondIds.length > 0 && (
                 <span className="badge bg-gold text-dark font-mono px-2.5 py-1.5 fs-7 fw-bold shadow-sm">
-                  {selectedBarcodes.length} Selected ({totalSelectedWeight.toFixed(3)} ct)
+                  {selectedDiamondIds.length} Selected ({totalSelectedWeight.toFixed(3)} ct)
                 </span>
               )}
             </div>
@@ -404,7 +419,7 @@ const WorkerAssignment = () => {
                     >
                       {isAllFilteredSelected ? 'Deselect Filtered' : `Select All Filtered (${filteredAssignableDiamonds.length})`}
                     </button>
-                    {selectedBarcodes.length > 0 && (
+                    {selectedDiamondIds.length > 0 && (
                       <>
                         <span className="text-muted small">&bull;</span>
                         <button
@@ -413,7 +428,7 @@ const WorkerAssignment = () => {
                           onClick={handleClearAllSelected}
                           style={{ fontSize: '0.78rem' }}
                         >
-                          Clear ({selectedBarcodes.length})
+                          Clear ({selectedDiamondIds.length})
                         </button>
                       </>
                     )}
@@ -440,14 +455,14 @@ const WorkerAssignment = () => {
                     <Search size={16} className="text-muted ms-2 me-2 flex-shrink-0" />
 
                     {/* Selected Indicator Chip (if diamonds are selected) */}
-                    {selectedBarcodes.length > 0 && (
+                    {selectedDiamondIds.length > 0 && (
                       <span
                         className="badge bg-navy text-warning fw-bold font-mono d-inline-flex align-items-center gap-1 me-2 py-1.5 px-2 flex-shrink-0"
                         style={{ fontSize: '0.74rem', backgroundColor: '#0A192F' }}
-                        title={`${selectedBarcodes.length} diamonds selected (${totalSelectedWeight.toFixed(3)} ct)`}
+                        title={`${selectedDiamondIds.length} diamonds selected (${totalSelectedWeight.toFixed(3)} ct)`}
                       >
                         <CheckCircle2 size={13} className="text-success" />
-                        <span>{selectedBarcodes.length} Selected ({totalSelectedWeight.toFixed(3)} ct)</span>
+                        <span>{selectedDiamondIds.length} Selected ({totalSelectedWeight.toFixed(3)} ct)</span>
                       </span>
                     )}
 
@@ -463,7 +478,7 @@ const WorkerAssignment = () => {
                         fontSize: '0.86rem'
                       }}
                       placeholder={
-                        selectedBarcodes.length === 0
+                        selectedDiamondIds.length === 0
                           ? `Search or scan barcode (${filteredAssignableDiamonds.length} available)...`
                           : `Search more diamonds or scan barcode...`
                       }
@@ -537,7 +552,7 @@ const WorkerAssignment = () => {
                           >
                             {isAllFilteredSelected ? 'Deselect All' : `Select All (${filteredAssignableDiamonds.length})`}
                           </button>
-                          {selectedBarcodes.length > 0 && (
+                          {selectedDiamondIds.length > 0 && (
                             <button
                               type="button"
                               className="btn btn-sm btn-link p-0 text-decoration-none small text-danger"
@@ -558,11 +573,11 @@ const WorkerAssignment = () => {
                           </div>
                         ) : (
                           filteredAssignableDiamonds.map((d) => {
-                            const isChecked = selectedBarcodes.includes(d.barcode);
+                            const isChecked = selectedDiamondIds.includes(d.id);
                             return (
                               <div
-                                key={d.id || d.barcode}
-                                onClick={() => handleToggleBarcode(d.barcode)}
+                                key={d.id}
+                                onClick={() => handleToggleDiamond(d.id)}
                                 className={`d-flex align-items-center justify-content-between px-3 py-2 border-bottom cursor-pointer user-select-none ${isChecked ? 'bg-primary bg-opacity-10' : ''
                                   }`}
                                 style={{
@@ -581,7 +596,7 @@ const WorkerAssignment = () => {
                                     type="checkbox"
                                     className="form-check-input mt-0 me-2.5 flex-shrink-0"
                                     checked={isChecked}
-                                    onChange={() => handleToggleBarcode(d.barcode)}
+                                    onChange={() => handleToggleDiamond(d.id)}
                                     onClick={(e) => e.stopPropagation()}
                                     style={{ cursor: 'pointer', width: '17px', height: '17px' }}
                                   />
@@ -636,8 +651,8 @@ const WorkerAssignment = () => {
                       {/* Dropdown Footer with live selected count and Done button */}
                       <div className="d-flex justify-content-between align-items-center px-3 py-2 bg-light border-top rounded-bottom">
                         <small className="text-muted font-mono" style={{ fontSize: '0.75rem' }}>
-                          <strong className="text-navy">{selectedBarcodes.length}</strong> stone{selectedBarcodes.length !== 1 ? 's' : ''} selected
-                          {selectedBarcodes.length > 0 && ` (${totalSelectedWeight.toFixed(3)} ct)`}
+                          <strong className="text-navy">{selectedDiamondIds.length}</strong> stone{selectedDiamondIds.length !== 1 ? 's' : ''} selected
+                          {selectedDiamondIds.length > 0 && ` (${totalSelectedWeight.toFixed(3)} ct)`}
                         </small>
                         <button
                           type="button"
@@ -656,9 +671,9 @@ const WorkerAssignment = () => {
                   <small className="text-muted" style={{ fontSize: '0.75rem' }}>
                     Showing {filteredAssignableDiamonds.length} of {assignableDiamonds.length} available diamonds
                   </small>
-                  {selectedBarcodes.length > 0 && (
+                  {selectedDiamondIds.length > 0 && (
                     <small className="text-success fw-bold font-mono" style={{ fontSize: '0.75rem' }}>
-                      ✓ {selectedBarcodes.length} diamond{selectedBarcodes.length > 1 ? 's' : ''} selected
+                      ✓ {selectedDiamondIds.length} diamond{selectedDiamondIds.length > 1 ? 's' : ''} selected
                     </small>
                   )}
                 </div>
@@ -734,7 +749,7 @@ const WorkerAssignment = () => {
                         </thead>
                         <tbody>
                           {selectedDiamondsList.map((d) => (
-                            <tr key={d.barcode}>
+                            <tr key={d.id}>
                               <td className="font-mono fw-bold text-navy">{d.barcode}</td>
                               <td className="font-mono text-muted">{d.serialNo ? `#${d.serialNo}` : '-'}</td>
                               <td className="font-mono text-muted">{d.roughCutNo ? `#${d.roughCutNo}` : '-'}</td>
@@ -747,7 +762,7 @@ const WorkerAssignment = () => {
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-link text-danger p-0 border-0"
-                                  onClick={(e) => handleRemoveSingle(d.barcode, e)}
+                                  onClick={(e) => handleRemoveSingle(d.id, e)}
                                   title="Remove from selection"
                                 >
                                   <X size={14} />
@@ -824,20 +839,20 @@ const WorkerAssignment = () => {
               <button
                 type="submit"
                 className="btn btn-gold w-100 py-2.5 font-heading fw-bold d-inline-flex align-items-center justify-content-center shadow-sm"
-                disabled={isSubmitting || selectedBarcodes.length === 0 || !selectedWorkerId}
+                disabled={isSubmitting || selectedDiamondIds.length === 0 || !selectedWorkerId}
                 style={{ fontSize: '0.94rem' }}
               >
                 {isSubmitting ? (
                   <>
                     <span className="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true" />
-                    Assigning {selectedBarcodes.length} Diamonds...
+                    Assigning {selectedDiamondIds.length} Diamonds...
                   </>
                 ) : (
                   <>
                     <UserCheck size={18} className="me-2" />
-                    {selectedBarcodes.length === 0
+                    {selectedDiamondIds.length === 0
                       ? 'Select Diamonds Above to Assign'
-                      : `Confirm & Assign ${selectedBarcodes.length} Diamond${selectedBarcodes.length > 1 ? 's' : ''} to ${targetWorker?.name || 'Artisan'}`}
+                      : `Confirm & Assign ${selectedDiamondIds.length} Diamond${selectedDiamondIds.length > 1 ? 's' : ''} to ${targetWorker?.name || 'Artisan'}`}
                   </>
                 )}
               </button>

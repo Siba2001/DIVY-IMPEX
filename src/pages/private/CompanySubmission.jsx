@@ -34,7 +34,7 @@ const CompanySubmission = () => {
   // Filters for Ready Tab
   const [selectedCompanyFilter, setSelectedCompanyFilter] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [selectedBarcodes, setSelectedBarcodes] = useState([]);
+  const [selectedDiamondIds, setSelectedDiamondIds] = useState([]);
 
   // Filters for History Tab
   const [historyCompanyFilter, setHistoryCompanyFilter] = useState('');
@@ -98,8 +98,8 @@ const CompanySubmission = () => {
 
   // Calculations for Selected Diamonds (Checkboxes)
   const selectedCalculations = useMemo(() => {
-    const selectedSet = new Set(selectedBarcodes);
-    const selectedList = filteredReadyDiamonds.filter((d) => selectedSet.has(d.barcode));
+    const selectedSet = new Set(selectedDiamondIds);
+    const selectedList = filteredReadyDiamonds.filter((d) => selectedSet.has(d.id));
     const count = selectedList.length;
     let origWeight = 0;
     let actualWeight = 0;
@@ -120,7 +120,7 @@ const CompanySubmission = () => {
       yieldPercentage,
       selectedList
     };
-  }, [selectedBarcodes, filteredReadyDiamonds]);
+  }, [selectedDiamondIds, filteredReadyDiamonds]);
 
   // Overall KPIs
   const overallMetrics = useMemo(() => {
@@ -175,26 +175,26 @@ const CompanySubmission = () => {
   }, [filteredDispatches]);
 
   // Selection Handlers
-  const handleToggleSelectBarcode = (barcode) => {
-    setSelectedBarcodes((prev) =>
-      prev.includes(barcode) ? prev.filter((b) => b !== barcode) : [...prev, barcode]
+  const handleToggleSelectDiamond = (diamondId) => {
+    setSelectedDiamondIds((prev) =>
+      prev.includes(diamondId) ? prev.filter((id) => id !== diamondId) : [...prev, diamondId]
     );
   };
 
   const handleSelectAllFiltered = () => {
-    if (selectedBarcodes.length === filteredReadyDiamonds.length) {
-      setSelectedBarcodes([]);
+    if (selectedDiamondIds.length === filteredReadyDiamonds.length) {
+      setSelectedDiamondIds([]);
     } else {
-      setSelectedBarcodes(filteredReadyDiamonds.map((d) => d.barcode));
+      setSelectedDiamondIds(filteredReadyDiamonds.map((d) => d.id));
     }
   };
 
   // Open Submission Modal
   const handleOpenSubmissionModal = () => {
-    if (selectedBarcodes.length === 0) return;
+    if (selectedDiamondIds.length === 0) return;
 
     // Pick first company of selected diamonds
-    const firstSelected = filteredReadyDiamonds.find((d) => selectedBarcodes.includes(d.barcode));
+    const firstSelected = filteredReadyDiamonds.find((d) => selectedDiamondIds.includes(d.id));
     const compCode = firstSelected?.companyCode || 'DIVY';
     const dateFormatted = new Date().toISOString().split('T')[0].replace(/-/g, '');
     const randomSuffix = Math.floor(100 + Math.random() * 900);
@@ -209,14 +209,16 @@ const CompanySubmission = () => {
   // Confirm Submission
   const handleConfirmSubmission = async (e) => {
     e.preventDefault();
-    if (selectedBarcodes.length === 0) return;
+    if (selectedDiamondIds.length === 0) return;
 
     setIsSubmitting(true);
     try {
-      const firstSelected = filteredReadyDiamonds.find((d) => selectedBarcodes.includes(d.barcode));
+      const selectedList = selectedCalculations.selectedList;
+      const firstSelected = selectedList[0];
       await submitDiamondsToCompany({
         companyId: firstSelected?.companyId,
-        barcodes: selectedBarcodes,
+        diamondIds: selectedDiamondIds,
+        barcodes: selectedList.map((d) => d.barcode),
         challanNo,
         dispatchDate: submissionDate,
         receiverName,
@@ -224,7 +226,7 @@ const CompanySubmission = () => {
         dispatchedBy: 'Factory Manager'
       });
 
-      setSelectedBarcodes([]);
+      setSelectedDiamondIds([]);
       setIsSubmitModalOpen(false);
       setActiveTab('history'); // Navigate to history tab to view newly logged dispatch!
     } catch (err) {
@@ -557,7 +559,7 @@ const CompanySubmission = () => {
                   value={selectedCompanyFilter}
                   onChange={(e) => {
                     setSelectedCompanyFilter(e.target.value);
-                    setSelectedBarcodes([]); // Reset selection when changing company filter
+                    setSelectedDiamondIds([]); // Reset selection when changing company filter
                   }}
                 >
                   <option value="">-- All Client Companies --</option>
@@ -588,7 +590,7 @@ const CompanySubmission = () => {
                   className="btn btn-sm btn-outline-secondary"
                   onClick={handleSelectAllFiltered}
                 >
-                  {selectedBarcodes.length === filteredReadyDiamonds.length ? 'Deselect All' : `Select All (${filteredReadyDiamonds.length})`}
+                  {selectedDiamondIds.length === filteredReadyDiamonds.length ? 'Deselect All' : `Select All (${filteredReadyDiamonds.length})`}
                 </button>
               )}
             </div>
@@ -609,10 +611,10 @@ const CompanySubmission = () => {
                 type="button"
                 className="btn btn-gold px-3.5 py-1.5 fw-semibold shadow-sm"
                 onClick={handleOpenSubmissionModal}
-                disabled={selectedBarcodes.length === 0}
+                disabled={selectedDiamondIds.length === 0}
               >
                 <Truck size={16} className="me-1.5" />
-                <span>Submit to Company ({selectedBarcodes.length})</span>
+                <span>Submit to Company ({selectedDiamondIds.length})</span>
               </button>
             </div>
           </div>
@@ -626,7 +628,7 @@ const CompanySubmission = () => {
                     <input
                       type="checkbox"
                       className="form-check-input"
-                      checked={filteredReadyDiamonds.length > 0 && selectedBarcodes.length === filteredReadyDiamonds.length}
+                      checked={filteredReadyDiamonds.length > 0 && selectedDiamondIds.length === filteredReadyDiamonds.length}
                       onChange={handleSelectAllFiltered}
                       title="Select / Deselect All"
                     />
@@ -657,7 +659,7 @@ const CompanySubmission = () => {
                   </tr>
                 ) : (
                   filteredReadyDiamonds.map((d) => {
-                    const isSelected = selectedBarcodes.includes(d.barcode);
+                    const isSelected = selectedDiamondIds.includes(d.id);
                     const origW = parseFloat(d.weight) || 0;
                     const actW = parseFloat(d.actualWeight || d.weight) || 0;
                     const diffW = actW - origW;
@@ -667,14 +669,14 @@ const CompanySubmission = () => {
                         key={d.id}
                         className={isSelected ? 'table-warning bg-opacity-25' : ''}
                         style={{ cursor: 'pointer' }}
-                        onClick={() => handleToggleSelectBarcode(d.barcode)}
+                        onClick={() => handleToggleSelectDiamond(d.id)}
                       >
                         <td className="text-center" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             className="form-check-input"
                             checked={isSelected}
-                            onChange={() => handleToggleSelectBarcode(d.barcode)}
+                            onChange={() => handleToggleSelectDiamond(d.id)}
                           />
                         </td>
                         <td>
@@ -772,10 +774,10 @@ const CompanySubmission = () => {
                 type="button"
                 className="btn btn-gold px-4 py-2 font-heading fw-semibold shadow-sm text-nowrap"
                 onClick={handleOpenSubmissionModal}
-                disabled={selectedBarcodes.length === 0}
+                disabled={selectedDiamondIds.length === 0}
               >
                 <Truck size={17} className="me-2" />
-                <span>Confirm & Submit {selectedBarcodes.length} Diamonds to Company</span>
+                <span>Confirm & Submit {selectedDiamondIds.length} Diamonds to Company</span>
               </button>
             </div>
           )}
@@ -1233,12 +1235,12 @@ const CompanySubmission = () => {
                   {/* Selected Barcodes List Chips */}
                   <div className="mt-3">
                     <small className="text-muted fw-semibold d-block mb-1">
-                      Included Barcodes ({selectedBarcodes.length}):
+                      Included Barcodes ({selectedCalculations.selectedList.length}):
                     </small>
                     <div className="d-flex flex-wrap gap-1.5 p-2 bg-white rounded border" style={{ maxHeight: '110px', overflowY: 'auto' }}>
-                      {selectedBarcodes.map((b) => (
-                        <span key={b} className="badge bg-light text-navy border font-monospace">
-                          {b}
+                      {selectedCalculations.selectedList.map((d) => (
+                        <span key={d.id} className="badge bg-light text-navy border font-monospace">
+                          {d.barcode}{d.roughCutNo ? ` (R #${d.roughCutNo})` : ''}
                         </span>
                       ))}
                     </div>
