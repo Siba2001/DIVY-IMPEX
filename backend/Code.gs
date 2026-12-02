@@ -587,6 +587,14 @@ function appendRowToSheet(sheetName, obj) {
       sheet.getRange(1, headers.length + 1).setValue('color');
       headers.push('color');
     }
+    if (headers.indexOf('targetWeight') === -1) {
+      sheet.getRange(1, headers.length + 1).setValue('targetWeight');
+      headers.push('targetWeight');
+    }
+    if (headers.indexOf('shape') === -1) {
+      sheet.getRange(1, headers.length + 1).setValue('shape');
+      headers.push('shape');
+    }
   }
 
   var rowValues = [];
@@ -827,7 +835,7 @@ function receiveDiamondsBatch(data) {
       weight: parseFloat(item.weight) || 0,
       scaleWeight: item.scaleWeight ? (parseFloat(item.scaleWeight) || '') : (parseFloat(item.weight) || 0),
       targetWeight: item.targetWeight ? (parseFloat(item.targetWeight) || '') : '',
-      actualWeight: '',
+      actualWeight: item.actualWeight ? (parseFloat(item.actualWeight) || '') : '',
       perotick: item.perotick ? String(item.perotick).trim().toUpperCase() : '',
       color: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
       receivedDate: data.receivedDate || timeInfo.isoDate,
@@ -1162,6 +1170,12 @@ function verifyDiamond(data) {
     verifiedBy: verifiedBy,
     status: newStatus
   };
+  if (data.targetWeight !== undefined && data.targetWeight !== null && data.targetWeight !== '') {
+    var parsedTarget = parseFloat(data.targetWeight);
+    if (!isNaN(parsedTarget) && parsedTarget > 0) {
+      updateData.targetWeight = parsedTarget;
+    }
+  }
   if (remarks) updateData.remarks = remarks;
 
   var idField = (data.diamondId && String(data.diamondId).trim() !== '') ? 'id' : 'barcode';

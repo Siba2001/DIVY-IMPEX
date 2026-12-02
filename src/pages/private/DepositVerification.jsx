@@ -37,7 +37,23 @@ const DepositVerification = () => {
     return null;
   });
 
-  const [actualWeight, setActualWeight] = useState('');
+  const [targetWeightInput, setTargetWeightInput] = useState(() =>
+    scannedDiamond?.targetWeight ? String(scannedDiamond.targetWeight) : ''
+  );
+  const [actualWeight, setActualWeight] = useState(() =>
+    scannedDiamond
+      ? (scannedDiamond.actualWeight ? String(scannedDiamond.actualWeight) : (scannedDiamond.targetWeight ? String(scannedDiamond.targetWeight) : ''))
+      : ''
+  );
+
+  const populateInspectionWeights = (diamondObj) => {
+    const tVal = diamondObj?.targetWeight ? String(diamondObj.targetWeight) : '';
+    const aVal = diamondObj?.actualWeight
+      ? String(diamondObj.actualWeight)
+      : (diamondObj?.targetWeight ? String(diamondObj.targetWeight) : '');
+    setTargetWeightInput(tVal);
+    setActualWeight(aVal);
+  };
   const [verificationRemarks, setVerificationRemarks] = useState('');
   const [showReturnConfirm, setShowReturnConfirm] = useState(false);
   const [returnRemarks, setReturnRemarks] = useState('');
@@ -103,9 +119,7 @@ const DepositVerification = () => {
     }
 
     setScannedDiamond(d);
-    setActualWeight(
-      d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
-    );
+    populateInspectionWeights(d);
   };
 
   const handleScanOrSearch = (e) => {
@@ -169,13 +183,15 @@ const DepositVerification = () => {
     }
 
     setScannedDiamond(matched);
-    setActualWeight(
-      matched.actualWeight ? String(matched.actualWeight) : (matched.targetWeight ? String(matched.targetWeight) : String((matched.weight - 0.015).toFixed(3)))
-    );
+    populateInspectionWeights(matched);
   };
 
   const origW = scannedDiamond ? parseFloat(scannedDiamond.weight) : 0;
-  const actW = parseFloat(actualWeight) || 0;
+  const parsedTargetW = parseFloat(targetWeightInput);
+  const parsedActualW = parseFloat(actualWeight);
+  const actW = !isNaN(parsedActualW) && parsedActualW > 0
+    ? parsedActualW
+    : (!isNaN(parsedTargetW) && parsedTargetW > 0 ? parsedTargetW : 0);
   const weightDiff = (origW - actW).toFixed(3);
   const percentLoss = origW > 0 ? (((origW - actW) / origW) * 100).toFixed(2) : 0;
 
@@ -185,9 +201,12 @@ const DepositVerification = () => {
 
   const handleConfirmVerification = async (isApproved) => {
     if (!scannedDiamond) return;
-    const weightVal = parseFloat(actualWeight);
-    if (!actualWeight || isNaN(weightVal) || weightVal <= 0) {
-      setError('Please enter a valid positive carat weight from scale (e.g. 0.485 ct).');
+    const rawActual = actualWeight !== '' ? parseFloat(actualWeight) : NaN;
+    const rawTarget = targetWeightInput !== '' ? parseFloat(targetWeightInput) : NaN;
+    const resolvedActual = !isNaN(rawActual) && rawActual > 0 ? rawActual : rawTarget;
+
+    if (!resolvedActual || isNaN(resolvedActual) || resolvedActual <= 0) {
+      setError('Please enter a valid positive Actual Weight or Target Weight (e.g. 0.485 ct).');
       return;
     }
 
@@ -195,7 +214,8 @@ const DepositVerification = () => {
       await verifyDiamond({
         diamondId: scannedDiamond.id,
         barcode: scannedDiamond.barcode,
-        actualWeight: parseFloat(actualWeight),
+        targetWeight: !isNaN(rawTarget) && rawTarget > 0 ? rawTarget : undefined,
+        actualWeight: resolvedActual,
         isApproved,
         verifiedBy: user?.name || 'QC Supervisor',
         remarks: verificationRemarks || (isApproved ? 'Passed dual carat scale verification' : 'Failed weight loss tolerance check')
@@ -208,6 +228,7 @@ const DepositVerification = () => {
       );
       setScannedDiamond(null);
       setInputBarcode('');
+      setTargetWeightInput('');
       setActualWeight('');
       setVerificationRemarks('');
       setShowReturnConfirm(false);
@@ -483,15 +504,17 @@ const DepositVerification = () => {
                   <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Target Weight</span>
                     <span className="fw-bold text-primary fs-5 font-mono">
-                      {scannedDiamond.targetWeight ? `${scannedDiamond.targetWeight} ct` : '—'}
+                      {targetWeightInput ? `${targetWeightInput} ct` : (scannedDiamond.targetWeight ? `${scannedDiamond.targetWeight} ct` : '—')}
                     </span>
                   </div>
                   <div className="col-6 col-md-4">
                     <span className="text-muted small d-block">Actual Scale Weight</span>
                     <span className="fw-bold text-success fs-5 font-mono">
-                      {scannedDiamond.actualWeight
-                        ? `${scannedDiamond.actualWeight} ct`
-                        : (actualWeight ? `${parseFloat(actualWeight).toFixed(3)} ct` : '—')}
+                      {actualWeight
+                        ? `${actualWeight} ct`
+                        : (targetWeightInput
+                          ? `${targetWeightInput} ct`
+                          : (scannedDiamond.actualWeight ? `${scannedDiamond.actualWeight} ct` : '—'))}
                     </span>
                   </div>
                   <div className="col-6 col-md-4">
@@ -522,40 +545,70 @@ const DepositVerification = () => {
                   )}
                 </div>
 
-                {/* Actual Scale Weight Input */}
+                {/* Target & Actual Scale Weight Input */}
                 <div className="card p-3 border-warning bg-white mb-4">
                   <h6 className="fw-bold text-navy mb-2 d-flex align-items-center">
-                    <Scale size={18} className="me-2 text-warning" /> 2. Enter Measured Scale Carat Weight
+                    <Scale size={18} className="me-2 text-warning" /> 2. Target &amp; Measured Scale Carat Weight
                   </h6>
 
-                  <div className="row g-3 align-items-center">
-                    <div className="col-12 col-md-6">
-                      <label className="form-label small text-muted">Actual Scale Weight (Carats) *</label>
+                  <div className="row g-3 align-items-end">
+                    <div className="col-12 col-sm-6 col-md-4">
+                      <label className="form-label small text-muted">Target Weight (ct)</label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        className="form-control form-control-lg fw-bold text-primary font-mono"
+                        placeholder="e.g. 0.320"
+                        value={targetWeightInput}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          const prevTarget = targetWeightInput;
+                          setTargetWeightInput(nextVal);
+                          if (actualWeight === '' || actualWeight === prevTarget) {
+                            setActualWeight(nextVal);
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <div className="col-12 col-sm-6 col-md-4">
+                      <label className="form-label small text-muted">Actual Scale Weight (ct)</label>
                       <input
                         type="number"
                         step="0.001"
                         className="form-control form-control-lg fw-bold text-navy font-mono"
-                        placeholder="e.g. 1.240"
+                        placeholder={targetWeightInput ? targetWeightInput : 'e.g. 0.485'}
                         value={actualWeight}
                         onChange={(e) => setActualWeight(e.target.value)}
-                        required
                       />
                     </div>
 
-                    <div className="col-12 col-md-6">
+                    <div className="col-12 col-md-4">
                       <div className="p-2.5 bg-light rounded-3 border">
                         <div className="d-flex justify-content-between align-items-center mb-1">
                           <span className="text-muted small">Loss vs Rough:</span>
-                          <span className={`fw-bold font-mono ${isMajorWeightMismatch ? 'text-danger' : 'text-success'}`}>
-                            {weightDiff} ct ({percentLoss}%)
-                          </span>
-                        </div>
-                        {scannedDiamond.targetWeight && (
-                          <div className="d-flex justify-content-between align-items-center pt-1 border-top">
-                            <span className="text-muted small">Diff vs Target ({scannedDiamond.targetWeight} ct):</span>
-                            <span className={`fw-bold font-mono ${(actW - parseFloat(scannedDiamond.targetWeight)) >= 0 ? 'text-success' : 'text-warning'}`}>
-                              {(actW - parseFloat(scannedDiamond.targetWeight)) > 0 ? `+${(actW - parseFloat(scannedDiamond.targetWeight)).toFixed(3)}` : (actW - parseFloat(scannedDiamond.targetWeight)).toFixed(3)} ct
+                          {actW > 0 ? (
+                            <span className={`fw-bold font-mono ${isMajorWeightMismatch ? 'text-danger' : 'text-success'}`}>
+                              {weightDiff} ct ({percentLoss}%)
                             </span>
+                          ) : (
+                            <span className="fw-bold font-mono text-muted">—</span>
+                          )}
+                        </div>
+                        {(targetWeightInput || scannedDiamond.targetWeight) && (
+                          <div className="d-flex justify-content-between align-items-center pt-1 border-top">
+                            <span className="text-muted small">Diff vs Target:</span>
+                            {actW > 0 ? (() => {
+                              const tW = parseFloat(targetWeightInput || scannedDiamond.targetWeight) || 0;
+                              const diff = actW - tW;
+                              return (
+                                <span className={`fw-bold font-mono ${diff >= 0 ? 'text-success' : 'text-warning'}`}>
+                                  {diff > 0 ? `+${diff.toFixed(3)}` : diff.toFixed(3)} ct
+                                </span>
+                              );
+                            })() : (
+                              <span className="fw-bold font-mono text-muted">—</span>
+                            )}
                           </div>
                         )}
                       </div>
@@ -569,7 +622,9 @@ const DepositVerification = () => {
                       <span className="small fw-semibold">Barcode Match: PASS</span>
                     </div>
                     <div className="d-flex align-items-center">
-                      {isMajorWeightMismatch ? (
+                      {actW <= 0 ? (
+                        <span className="small fw-semibold text-muted">Weight Check: Enter Scale / Target Weight</span>
+                      ) : isMajorWeightMismatch ? (
                         <>
                           <AlertTriangle size={16} className="text-danger me-1" />
                           <span className="small fw-semibold text-danger">Weight Check: FLAGGED (Excess Loss)</span>
@@ -800,9 +855,7 @@ const DepositVerification = () => {
                                 setScannedDiamond(d);
                                 setShowReturnConfirm(false);
                                 setReturnRemarks('');
-                                setActualWeight(
-                                  d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
-                                );
+                                populateInspectionWeights(d);
                               }}
                             >
                               Verify

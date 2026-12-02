@@ -29,10 +29,19 @@ const DiamondReceiving = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [rowToDeleteIndex, setRowToDeleteIndex] = useState(null);
 
+  const createEmptyRow = () => ({
+    roughCutNo: '',
+    barcode: '',
+    weight: '',
+    targetWeight: '',
+    perotick: '',
+    color: '',
+    shape: '',
+    remarks: ''
+  });
+
   // 2. Individual Diamond Records state
-  const [diamondsList, setDiamondsList] = useState([
-    { roughCutNo: '', barcode: '', weight: '', targetWeight: '', perotick: '', color: '', shape: '', remarks: '' },
-  ]);
+  const [diamondsList, setDiamondsList] = useState([createEmptyRow()]);
   const [totalItemsInput, setTotalItemsInput] = useState('');
 
   const updateRowsToCount = (targetCount) => {
@@ -43,16 +52,7 @@ const DiamondReceiving = () => {
       if (count === prevList.length) return prevList;
       if (count > prevList.length) {
         const diff = count - prevList.length;
-        const newRows = Array.from({ length: diff }, () => ({
-          roughCutNo: '',
-          barcode: '',
-          weight: '',
-          targetWeight: '',
-          perotick: '',
-          color: '',
-          shape: '',
-          remarks: ''
-        }));
+        const newRows = Array.from({ length: diff }, createEmptyRow);
         return [...prevList, ...newRows];
       } else {
         return prevList.slice(0, count);
@@ -62,10 +62,7 @@ const DiamondReceiving = () => {
 
   const handleAddRow = () => {
     setDiamondsList((prev) => {
-      const updated = [
-        ...prev,
-        { roughCutNo: '', barcode: '', weight: '', targetWeight: '', perotick: '', color: '', shape: '', remarks: '' }
-      ];
+      const updated = [...prev, createEmptyRow()];
       setTotalItemsInput(updated.length.toString());
       return updated;
     });

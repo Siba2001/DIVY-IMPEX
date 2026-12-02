@@ -275,38 +275,91 @@ export const normalizeDiamond = (d) => {
     formattedSerial = formattedSerial.substring(1);
   }
 
+  const rawTargetWeight = d.targetWeight ?? d.TargetWeight ?? d['Target Weight'] ?? null;
+  const parsedTarget = rawTargetWeight !== null && rawTargetWeight !== '' ? parseFloat(rawTargetWeight) : null;
+
   return {
     ...d,
     roughCutNo: formattedRough,
     serialNo: formattedSerial,
     batchTotalWeight: rawBatchWeight ? parseFloat(rawBatchWeight) : null,
+    targetWeight: parsedTarget && !isNaN(parsedTarget) && parsedTarget > 0 ? parsedTarget : (d.targetWeight || null),
     shape: shapeVal,
     barcode: cleanBarcode
   };
 };
 
-// Helper: Recover roughCutNo from historical inward remarks if sheet column was missing in older records
+// Helper: Recover roughCutNo and targetWeight/perotick/color from historical inward remarks if sheet column was missing in older records
 export const backfillRoughFromHistories = (diamonds, histories) => {
   if (!Array.isArray(diamonds) || !Array.isArray(histories)) return diamonds;
   const roughMap = {};
-  histories.forEach(h => {
+  const targetMap = {};
+  const perotickMap = {};
+  const colorMap = {};
+
+  histories.forEach((h) => {
     if (h.barcode && h.remarks && typeof h.remarks === 'string') {
-      const match = h.remarks.match(/Rough(?:\s*No|\.No|\/Cut\.No)?[:#\s]+([A-Za-z0-9_-]+)/i);
-      if (match && match[1]) {
-        const val = match[1].trim();
+      const bc = String(h.barcode).trim().toUpperCase();
+      const dKey = h.diamondId ? `${h.diamondId}` : bc;
+
+      const roughMatch = h.remarks.match(/Rough(?:\s*No|\.No|\/Cut\.No)?[:#\s]+([A-Za-z0-9_-]+)/i);
+      if (roughMatch && roughMatch[1]) {
+        const val = roughMatch[1].trim();
         if (val && val !== 'null' && val !== 'undefined') {
-          roughMap[String(h.barcode).trim().toUpperCase()] = val;
+          roughMap[dKey] = val;
+          if (!roughMap[bc]) roughMap[bc] = val;
+        }
+      }
+
+      const targetMatch = h.remarks.match(/(?:Teyar|Target)\s*Wt[:\s]+([0-9]+(?:\.[0-9]+)?)/i);
+      if (targetMatch && targetMatch[1]) {
+        const tw = parseFloat(targetMatch[1]);
+        if (!isNaN(tw) && tw > 0) {
+          targetMap[dKey] = tw;
+          if (!targetMap[bc]) targetMap[bc] = tw;
+        }
+      }
+
+      const peroMatch = h.remarks.match(/Perotick[:\s]+([A-Za-z0-9_-]+)/i);
+      if (peroMatch && peroMatch[1]) {
+        const pv = peroMatch[1].trim().toUpperCase();
+        if (pv) {
+          perotickMap[dKey] = pv;
+          if (!perotickMap[bc]) perotickMap[bc] = pv;
+        }
+      }
+
+      const colorMatch = h.remarks.match(/Colou?r[:\s]+([A-Za-z0-9 _-]+?)(?:,|$|\s+\[)/i);
+      if (colorMatch && colorMatch[1]) {
+        const cv = colorMatch[1].trim().toUpperCase();
+        if (cv) {
+          colorMap[dKey] = cv;
+          if (!colorMap[bc]) colorMap[bc] = cv;
         }
       }
     }
   });
 
-  return diamonds.map(d => {
+  return diamonds.map((d) => {
     const bc = String(d.barcode || '').trim().toUpperCase();
-    if (!d.roughCutNo && roughMap[bc]) {
+    const dKey = d.id ? `${d.id}` : bc;
+    const recoveredRough = d.roughCutNo || roughMap[dKey] || roughMap[bc];
+    const recoveredTarget = d.targetWeight || targetMap[dKey] || targetMap[bc] || null;
+    const recoveredPerotick = d.perotick || perotickMap[dKey] || perotickMap[bc] || '';
+    const recoveredColor = d.color || d.diamondColor || colorMap[dKey] || colorMap[bc] || '';
+
+    if (
+      recoveredRough !== d.roughCutNo ||
+      recoveredTarget !== d.targetWeight ||
+      recoveredPerotick !== (d.perotick || '') ||
+      recoveredColor !== (d.color || d.diamondColor || '')
+    ) {
       return {
         ...d,
-        roughCutNo: roughMap[bc]
+        roughCutNo: recoveredRough,
+        targetWeight: recoveredTarget,
+        perotick: recoveredPerotick,
+        color: recoveredColor
       };
     }
     return d;
@@ -599,7 +652,7 @@ export const apiService = {
         weight: parseFloat(item.weight),
         scaleWeight: item.scaleWeight ? parseFloat(item.scaleWeight) : parseFloat(item.weight),
         targetWeight: item.targetWeight ? parseFloat(item.targetWeight) : null,
-        actualWeight: null,
+        actualWeight: item.actualWeight ? parseFloat(item.actualWeight) : null,
         perotick: item.perotick ? String(item.perotick).trim().toUpperCase() : '',
         color: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
         diamondColor: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
@@ -970,7 +1023,7 @@ export const apiService = {
     return diamond;
   },
 
-  verifyDiamond: async ({ diamondId, barcode, actualWeight, isApproved, verifiedBy, remarks }) => {
+  verifyDiamond: async ({ diamondId, barcode, targetWeight, actualWeight, isApproved, verifiedBy, remarks }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
@@ -981,6 +1034,12 @@ export const apiService = {
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
+    if (targetWeight !== undefined && targetWeight !== null && targetWeight !== '') {
+      const parsedTarget = parseFloat(targetWeight);
+      if (!isNaN(parsedTarget) && parsedTarget > 0) {
+        diamond.targetWeight = parsedTarget;
+      }
+    }
     diamond.actualWeight = parseFloat(actualWeight);
     diamond.verifiedDate = isoDate;
     diamond.verifiedBy = verifiedBy || 'QC Supervisor';
@@ -1026,7 +1085,7 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('verifyDiamond', { diamondId: diamond.id, barcode: diamond.barcode, actualWeight, isApproved, verifiedBy, remarks });
+    fireGasBackground('verifyDiamond', { diamondId: diamond.id, barcode: diamond.barcode, targetWeight: diamond.targetWeight, actualWeight, isApproved, verifiedBy, remarks });
 
     return diamond;
   },
