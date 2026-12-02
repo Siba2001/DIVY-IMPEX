@@ -243,7 +243,8 @@ const WorkerAssignment = () => {
     const barcode = String(d.barcode || '').toLowerCase();
     const workerName = String(d.assignedWorkerName || '').toLowerCase();
     const company = String(d.companyCode || d.companyName || '').toLowerCase();
-    return barcode.includes(q) || workerName.includes(q) || company.includes(q);
+    const shape = String(d.shape || d.size || '').toLowerCase();
+    return barcode.includes(q) || workerName.includes(q) || company.includes(q) || shape.includes(q);
   });
 
   const totalAssignedWeight = currentlyAssigned.reduce(
@@ -621,6 +622,14 @@ const WorkerAssignment = () => {
                                         R #{d.roughCutNo}
                                       </span>
                                     )}
+                                    {(d.shape || d.size) && (
+                                      <span
+                                        className="badge bg-info bg-opacity-10 text-navy border ms-1 font-mono"
+                                        style={{ fontSize: '0.7rem' }}
+                                      >
+                                        {d.shape || d.size}
+                                      </span>
+                                    )}
                                     <span
                                       className="badge bg-secondary bg-opacity-10 text-dark ms-1.5 font-mono"
                                       style={{ fontSize: '0.7rem' }}
@@ -914,18 +923,19 @@ const WorkerAssignment = () => {
                   }}
                 >
                   <tr style={{ fontSize: '0.74rem' }}>
-                    <th className="bg-light ps-2 pe-1" style={{ minWidth: '90px' }}>Barcode</th>
-                    <th className="bg-light px-1 text-center" style={{ minWidth: '70px' }}>Company</th>
-                    <th className="bg-light px-2" style={{ minWidth: '115px' }}>Worker Name</th>
-                    <th className="text-end bg-light px-1" style={{ minWidth: '65px' }}>Weight</th>
-                    <th className="bg-light px-2" style={{ minWidth: '90px' }}>Date</th>
-                    <th className="bg-light ps-1 pe-2 text-center" style={{ minWidth: '80px' }}>Status</th>
+                    <th className="bg-light ps-2 pe-1" style={{ minWidth: '85px' }}>Barcode</th>
+                    <th className="bg-light px-1 text-center" style={{ minWidth: '65px' }}>Company</th>
+                    <th className="bg-light px-1 text-center" style={{ minWidth: '60px' }}>Shape</th>
+                    <th className="bg-light px-2" style={{ minWidth: '105px' }}>Worker Name</th>
+                    <th className="text-end bg-light px-1" style={{ minWidth: '60px' }}>Weight</th>
+                    <th className="bg-light px-2" style={{ minWidth: '82px' }}>Date</th>
+                    <th className="bg-light ps-1 pe-2 text-center" style={{ minWidth: '75px' }}>Status</th>
                   </tr>
                 </thead>
                 <tbody style={{ fontSize: '0.80rem' }}>
                   {filteredCurrentlyAssigned.length === 0 ? (
                     <tr>
-                      <td colSpan="6" className="text-center py-4 text-muted small">
+                      <td colSpan="7" className="text-center py-4 text-muted small">
                         {assignedSearch
                           ? `No assigned diamonds match "${assignedSearch}".`
                           : 'No active worker assignments at the moment.'}
@@ -947,8 +957,13 @@ const WorkerAssignment = () => {
                             {d.companyCode}
                           </span>
                         </td>
+                        <td className="px-1 text-center">
+                          <span className="badge bg-info bg-opacity-10 text-navy border font-mono" style={{ fontSize: '0.7rem' }}>
+                            {d.shape || d.size || '-'}
+                          </span>
+                        </td>
                         <td className="px-2">
-                          <span className="fw-semibold text-dark d-block text-truncate" style={{ maxWidth: '120px' }}>
+                          <span className="fw-semibold text-dark d-block text-truncate" style={{ maxWidth: '110px' }}>
                             {d.assignedWorkerName || 'Assigned'}
                           </span>
                         </td>

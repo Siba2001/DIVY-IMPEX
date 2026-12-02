@@ -83,7 +83,8 @@ const DepositVerification = () => {
       const bc = String(d.barcode || '').toLowerCase();
       const rough = String(d.roughCutNo || '').toLowerCase();
       const serial = String(d.serialNo || '').toLowerCase();
-      return bc.includes(cleanQuery) || rough.includes(cleanQuery) || serial.includes(cleanQuery);
+      const shape = String(d.shape || d.size || '').toLowerCase();
+      return bc.includes(cleanQuery) || rough.includes(cleanQuery) || serial.includes(cleanQuery) || shape.includes(cleanQuery);
     });
   }, [diamonds, cleanQuery]);
 
@@ -400,6 +401,11 @@ const DepositVerification = () => {
                               {d.roughCutNo && (
                                 <span className="badge bg-light text-secondary border font-mono fw-normal" style={{ fontSize: '0.72rem' }}>
                                   #{d.roughCutNo}
+                                </span>
+                              )}
+                              {(d.shape || d.size) && (
+                                <span className="badge bg-info bg-opacity-10 text-navy border font-mono" style={{ fontSize: '0.72rem' }}>
+                                  {d.shape || d.size}
                                 </span>
                               )}
                             </div>
@@ -746,7 +752,7 @@ const DepositVerification = () => {
                       <tr key={d.id}>
                         <td>
                           <span className="font-heading fw-bold text-navy">{d.barcode}</span>
-                          {(d.serialNo || d.roughCutNo) ? (
+                          {(d.serialNo || d.roughCutNo || d.shape || d.size) ? (
                             <div className="d-flex flex-wrap gap-1 mt-0.5">
                               {d.serialNo && (
                                 <span
@@ -765,6 +771,11 @@ const DepositVerification = () => {
                               {d.roughCutNo && (
                                 <span className="badge bg-light text-secondary border font-mono small" style={{ fontSize: '0.68rem' }}>
                                   #{d.roughCutNo}
+                                </span>
+                              )}
+                              {(d.shape || d.size) && (
+                                <span className="badge bg-info bg-opacity-10 text-navy border font-mono" style={{ fontSize: '0.68rem' }}>
+                                  {d.shape || d.size}
                                 </span>
                               )}
                             </div>
