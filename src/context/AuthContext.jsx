@@ -351,7 +351,8 @@ export const AuthProvider = ({ children }) => {
     try {
       const ok = await apiService.verifyAdminAccess(cleanKey);
       if (ok) {
-        await refreshUsers();
+        // Refresh users in background so Admin Security Portal unlocks immediately
+        refreshUsers();
       }
       return ok;
     } catch (err) {

@@ -1337,23 +1337,186 @@ function legacySha256_(plainPassword) {
   return bytesToHex_(digest);
 }
 
+function stringToUtf8Bytes_(str) {
+  var utf8 = unescape(encodeURIComponent(String(str || '')));
+  var bytes = new Array(utf8.length);
+  for (var i = 0; i < utf8.length; i++) {
+    bytes[i] = utf8.charCodeAt(i) & 0xff;
+  }
+  return bytes;
+}
+
+var SHA256_K_ = new Int32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]);
+
+var SHA256_H0_ = new Int32Array([
+  0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+  0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
+]);
+
+function sha256Compress_(H, W) {
+  for (var i = 16; i < 64; i++) {
+    var w15 = W[i - 15];
+    var w2 = W[i - 2];
+    var s0 = ((w15 >>> 7) | (w15 << 25)) ^ ((w15 >>> 18) | (w15 << 14)) ^ (w15 >>> 3);
+    var s1 = ((w2 >>> 17) | (w2 << 15)) ^ ((w2 >>> 19) | (w2 << 13)) ^ (w2 >>> 10);
+    W[i] = (W[i - 16] + s0 + W[i - 7] + s1) | 0;
+  }
+
+  var a = H[0], b = H[1], c = H[2], d = H[3];
+  var e = H[4], f = H[5], g = H[6], h = H[7];
+
+  for (var j = 0; j < 64; j++) {
+    var S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+    var ch = (e & f) ^ ((~e) & g);
+    var temp1 = (h + S1 + ch + SHA256_K_[j] + W[j]) | 0;
+    var S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+    var maj = (a & b) ^ (a & c) ^ (b & c);
+    var temp2 = (S0 + maj) | 0;
+
+    h = g;
+    g = f;
+    f = e;
+    e = (d + temp1) | 0;
+    d = c;
+    c = b;
+    b = a;
+    a = (temp1 + temp2) | 0;
+  }
+
+  H[0] = (H[0] + a) | 0;
+  H[1] = (H[1] + b) | 0;
+  H[2] = (H[2] + c) | 0;
+  H[3] = (H[3] + d) | 0;
+  H[4] = (H[4] + e) | 0;
+  H[5] = (H[5] + f) | 0;
+  H[6] = (H[6] + g) | 0;
+  H[7] = (H[7] + h) | 0;
+}
+
+function sha256Continue_(initH, prefixByteLen, dataBytes, outH, W) {
+  for (var i = 0; i < 8; i++) outH[i] = initH[i];
+  var totalLen = prefixByteLen + dataBytes.length;
+  var paddedLen = ((dataBytes.length + 9 + 63) >> 6) << 6;
+  for (var offset = 0; offset < paddedLen; offset += 64) {
+    for (var w = 0; w < 16; w++) {
+      var word = 0;
+      for (var b = 0; b < 4; b++) {
+        var idx = offset + w * 4 + b;
+        var byteVal = idx < dataBytes.length ? (dataBytes[idx] & 0xff) : (idx === dataBytes.length ? 0x80 : 0);
+        word = (word << 8) | byteVal;
+      }
+      W[w] = word | 0;
+    }
+    if (offset + 64 === paddedLen) {
+      var totalBitsHi = Math.floor((totalLen * 8) / 4294967296);
+      var totalBitsLo = (totalLen * 8) >>> 0;
+      W[14] = totalBitsHi | 0;
+      W[15] = totalBitsLo | 0;
+    }
+    sha256Compress_(outH, W);
+  }
+}
+
 function pbkdf2HmacSha256_(plainPassword, saltHex, iterations) {
-  var pwdBytes = toByteArray_(Utilities.newBlob(String(plainPassword)).getBytes());
-  var saltBytes = toByteArray_(Utilities.newBlob(String(saltHex)).getBytes());
-  // RFC 2898 PBKDF2 single 32-byte block: salt || INT_32_BE(1)
-  var blockInput = saltBytes.concat([0, 0, 0, 1]);
+  var pwdBytes = stringToUtf8Bytes_(plainPassword);
+  var saltBytes = stringToUtf8Bytes_(saltHex);
+  var W = new Int32Array(64);
 
-  var u = Utilities.computeHmacSha256Signature(blockInput, pwdBytes);
-  var t = toByteArray_(u);
-
-  for (var i = 2; i <= iterations; i++) {
-    u = Utilities.computeHmacSha256Signature(toByteArray_(u), pwdBytes);
-    for (var k = 0; k < t.length; k++) {
-      var xored = (t[k] ^ u[k]) & 0xff;
-      t[k] = xored > 127 ? xored - 256 : xored;
+  if (pwdBytes.length > 64) {
+    var keyH = new Int32Array(8);
+    sha256Continue_(SHA256_H0_, 0, pwdBytes, keyH, W);
+    pwdBytes = [];
+    for (var kh = 0; kh < 8; kh++) {
+      var kw = keyH[kh];
+      pwdBytes.push((kw >>> 24) & 0xff, (kw >>> 16) & 0xff, (kw >>> 8) & 0xff, kw & 0xff);
     }
   }
-  return bytesToHex_(t);
+
+  var innerState = new Int32Array(SHA256_H0_);
+  for (var wi = 0; wi < 16; wi++) {
+    var wInner = 0;
+    for (var bi = 0; bi < 4; bi++) {
+      var ki = wi * 4 + bi;
+      var kb = ki < pwdBytes.length ? (pwdBytes[ki] & 0xff) : 0;
+      wInner = (wInner << 8) | (kb ^ 0x36);
+    }
+    W[wi] = wInner | 0;
+  }
+  sha256Compress_(innerState, W);
+
+  var outerState = new Int32Array(SHA256_H0_);
+  for (var wo = 0; wo < 16; wo++) {
+    var wOuter = 0;
+    for (var bo = 0; bo < 4; bo++) {
+      var ko = wo * 4 + bo;
+      var kbo = ko < pwdBytes.length ? (pwdBytes[ko] & 0xff) : 0;
+      wOuter = (wOuter << 8) | (kbo ^ 0x5c);
+    }
+    W[wo] = wOuter | 0;
+  }
+  sha256Compress_(outerState, W);
+
+  // U_1 = PRF(password, salt || INT_32_BE(1))
+  var blockInput = saltBytes.concat([0, 0, 0, 1]);
+  var uH = new Int32Array(8);
+  var tmpH = new Int32Array(8);
+  sha256Continue_(innerState, 64, blockInput, tmpH, W);
+
+  // Outer finalize for 32-byte digest (64 + 32 = 96 bytes = 768 bits)
+  for (var oi = 0; oi < 8; oi++) {
+    uH[oi] = outerState[oi];
+    W[oi] = tmpH[oi];
+  }
+  W[8] = 0x80000000 | 0;
+  W[9] = 0; W[10] = 0; W[11] = 0; W[12] = 0; W[13] = 0; W[14] = 0;
+  W[15] = 768;
+  sha256Compress_(uH, W);
+
+  var T = new Int32Array(uH);
+  var iH = new Int32Array(8);
+
+  // U_2 .. U_iterations: input is always 32 bytes (96 bytes total = 768 bits)
+  for (var iter = 2; iter <= iterations; iter++) {
+    for (var ii = 0; ii < 8; ii++) {
+      iH[ii] = innerState[ii];
+      W[ii] = uH[ii];
+    }
+    W[8] = 0x80000000 | 0;
+    W[9] = 0; W[10] = 0; W[11] = 0; W[12] = 0; W[13] = 0; W[14] = 0;
+    W[15] = 768;
+    sha256Compress_(iH, W);
+
+    for (var o2 = 0; o2 < 8; o2++) {
+      uH[o2] = outerState[o2];
+      W[o2] = iH[o2];
+    }
+    W[8] = 0x80000000 | 0;
+    W[9] = 0; W[10] = 0; W[11] = 0; W[12] = 0; W[13] = 0; W[14] = 0;
+    W[15] = 768;
+    sha256Compress_(uH, W);
+
+    for (var tIdx = 0; tIdx < 8; tIdx++) {
+      T[tIdx] = T[tIdx] ^ uH[tIdx];
+    }
+  }
+
+  var hex = '';
+  for (var hIdx = 0; hIdx < 8; hIdx++) {
+    var hWord = T[hIdx] >>> 0;
+    var wordHex = hWord.toString(16);
+    while (wordHex.length < 8) wordHex = '0' + wordHex;
+    hex += wordHex;
+  }
+  return hex;
 }
 
 function hashPassword(plainPassword, existingSalt, iterations) {
