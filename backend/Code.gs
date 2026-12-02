@@ -19,20 +19,142 @@
  */
 
 // =========================================================================
-// GOOGLE SPREADSHEET URL OR ID:
-// Standalone script configuration pointing to DIVY IMPEX Database
-var SPREADSHEET_URL_OR_ID = 'https://docs.google.com/spreadsheets/d/1Q_OPmxKK-hNNhZuxxtJJvYAISqKwx1YeUxqxpyCklE4/edit';
-
+// SERVER-SIDE CONFIGURATION (Google Apps Script PropertiesService)
+// Zero secrets, spreadsheet URLs, or passwords are stored in source code.
+// Set Script Properties in Apps Script: Project Settings > Script Properties
+// Required for standalone scripts: SPREADSHEET_URL_OR_ID
+// Required for first-time setup: INITIAL_ADMIN_USERNAME, INITIAL_ADMIN_PASSWORD
+// Optional: API_SECRET, ADMIN_PORTAL_KEY, INITIAL_ADMIN_NAME, INITIAL_ADMIN_EMAIL
 // =========================================================================
-// SECURITY TOKEN AUTHENTICATION
-// Protects API endpoints against unauthorized access & formula injection
-// =========================================================================
-var API_SECRET = 'DIVY_SECURE_TOKEN_2026';
 
-function isAuthorized(e, body) {
-  if (!API_SECRET) return true;
-  var token = (e && e.parameter && e.parameter.key) || (body && body.key);
-  return token === API_SECRET;
+var SESSION_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours (factory shift duration)
+
+function getScriptConfig_() {
+  var props = PropertiesService.getScriptProperties();
+  var signingSecret = (props.getProperty('SESSION_SIGNING_SECRET') || '').trim();
+  if (!signingSecret) {
+    signingSecret = generateRandomHex_(32);
+    props.setProperty('SESSION_SIGNING_SECRET', signingSecret);
+  }
+  return {
+    spreadsheetUrlOrId: (props.getProperty('SPREADSHEET_URL_OR_ID') || '').trim(),
+    apiSecret: (props.getProperty('API_SECRET') || '').trim(),
+    adminPortalKey: (props.getProperty('ADMIN_PORTAL_KEY') || '').trim(),
+    signingSecret: signingSecret
+  };
+}
+
+function constantTimeEquals_(a, b) {
+  var strA = String(a || '');
+  var strB = String(b || '');
+  if (strA.length !== strB.length) return false;
+  var diff = 0;
+  for (var i = 0; i < strA.length; i++) {
+    diff |= (strA.charCodeAt(i) ^ strB.charCodeAt(i));
+  }
+  return diff === 0;
+}
+
+function isApiKeyValid_(e, body, cfg) {
+  if (!cfg) cfg = getScriptConfig_();
+  if (!cfg.apiSecret) return true; // Optional extra gateway key when configured in Script Properties
+  var token = (e && e.parameter && e.parameter.key) || (body && body.key) || '';
+  return constantTimeEquals_(String(token).trim(), cfg.apiSecret);
+}
+
+function signSessionToken_(userObj) {
+  var cfg = getScriptConfig_();
+  var now = Date.now();
+  var payload = {
+    id: userObj.id || '',
+    username: String(userObj.username || '').trim(),
+    role: String(userObj.role || 'worker').trim().toLowerCase(),
+    name: userObj.name || '',
+    workerId: userObj.workerId || '',
+    isPortalSession: !!userObj.isPortalSession,
+    iat: now,
+    exp: now + SESSION_TTL_MS
+  };
+  var payloadJson = JSON.stringify(payload);
+  var payloadB64 = Utilities.base64EncodeWebSafe(payloadJson, Utilities.Charset.UTF_8).replace(/=+$/, '');
+  var sigBytes = Utilities.computeHmacSha256Signature(payloadB64, cfg.signingSecret);
+  var sigB64 = Utilities.base64EncodeWebSafe(sigBytes).replace(/=+$/, '');
+  return payloadB64 + '.' + sigB64;
+}
+
+function verifySessionToken_(token) {
+  if (!token || typeof token !== 'string') {
+    throw new Error('Unauthorized: Missing session token. Please sign in again.');
+  }
+  var parts = token.split('.');
+  if (parts.length !== 2) {
+    throw new Error('Unauthorized: Invalid session token format.');
+  }
+  var payloadB64 = parts[0];
+  var sigB64 = parts[1];
+  var cfg = getScriptConfig_();
+
+  var expectedSigBytes = Utilities.computeHmacSha256Signature(payloadB64, cfg.signingSecret);
+  var expectedSigB64 = Utilities.base64EncodeWebSafe(expectedSigBytes).replace(/=+$/, '');
+  if (!constantTimeEquals_(sigB64, expectedSigB64)) {
+    throw new Error('Unauthorized: Session signature is invalid or has expired. Please sign in again.');
+  }
+
+  var padLen = (4 - (payloadB64.length % 4)) % 4;
+  var paddedB64 = payloadB64 + new Array(padLen + 1).join('=');
+  var decodedBytes = Utilities.base64DecodeWebSafe(paddedB64, Utilities.Charset.UTF_8);
+  var payloadJson = Utilities.newBlob(decodedBytes).getDataAsString('UTF-8');
+  var payload = JSON.parse(payloadJson);
+
+  if (!payload || !payload.exp || Date.now() > Number(payload.exp)) {
+    throw new Error('Unauthorized: Session has expired. Please sign in again.');
+  }
+
+  if (payload.isPortalSession) {
+    return {
+      id: payload.id || 'usr-admin-portal',
+      username: payload.username || 'admin-portal',
+      role: 'admin',
+      name: payload.name || 'Admin Portal',
+      workerId: '',
+      isPortalSession: true
+    };
+  }
+
+  // Confirm user still exists and remains ACTIVE in database
+  var users = getTableData(SHEETS.USERS);
+  var matchedUser = null;
+  for (var i = 0; i < users.length; i++) {
+    if (String(users[i].username).trim().toLowerCase() === String(payload.username || '').trim().toLowerCase()) {
+      matchedUser = users[i];
+      break;
+    }
+  }
+  if (!matchedUser || (matchedUser.status && String(matchedUser.status).toUpperCase() !== 'ACTIVE')) {
+    throw new Error('Unauthorized: Account is inactive or no longer exists.');
+  }
+
+  return {
+    id: matchedUser.id,
+    username: matchedUser.username,
+    role: String(matchedUser.role || 'worker').trim().toLowerCase(),
+    name: matchedUser.name || '',
+    workerId: matchedUser.workerId || payload.workerId || ''
+  };
+}
+
+function requireAuth_(e, body, allowedRoles) {
+  var cfg = getScriptConfig_();
+  if (!isApiKeyValid_(e, body, cfg)) {
+    throw new Error('Unauthorized: Invalid or missing API security key.');
+  }
+  var token = (body && body.sessionToken) || (e && e.parameter && e.parameter.token) || '';
+  var authUser = verifySessionToken_(token);
+
+  if (allowedRoles && allowedRoles.length > 0 && allowedRoles.indexOf(authUser.role) === -1) {
+    throw new Error('Forbidden: Role "' + authUser.role + '" is not permitted to perform this operation.');
+  }
+  return authUser;
 }
 
 function sanitizeCell(val, header) {
@@ -58,8 +180,9 @@ function getSpreadsheet() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (ss) return ss;
 
-  if (typeof SPREADSHEET_URL_OR_ID !== 'undefined' && SPREADSHEET_URL_OR_ID.trim() !== '') {
-    var raw = SPREADSHEET_URL_OR_ID.trim();
+  var cfg = getScriptConfig_();
+  var raw = cfg.spreadsheetUrlOrId;
+  if (raw) {
     // Extract ID if a full URL or any tab URL (with ?gid=...) was pasted
     var match = raw.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
     var sheetId = match ? match[1] : raw;
@@ -74,11 +197,7 @@ function getSpreadsheet() {
   }
 
   throw new Error(
-    "No linked Google Spreadsheet found!\n\n" +
-    "HOW TO FIX:\n" +
-    "1. Open your Google Sheet, click Extensions > Apps Script, and paste this code.\n" +
-    "OR\n" +
-    "2. Copy your Google Sheet URL and paste it into SPREADSHEET_URL_OR_ID at line 25 of this script."
+    "No linked Google Spreadsheet found! Open Apps Script > Project Settings > Script Properties and add SPREADSHEET_URL_OR_ID."
   );
 }
 
@@ -118,7 +237,7 @@ function setupDatabase() {
     if (!sheet) {
       sheet = ss.insertSheet(sheetName);
     }
-    
+
     // Check if headers already exist
     var headers = HEADERS[sheetName];
     if (sheet.getLastRow() === 0) {
@@ -137,199 +256,253 @@ function setupDatabase() {
     try { ss.deleteSheet(defaultSheet); } catch (e) {}
   }
 
+  // Bootstrap initial admin from Script Properties if configured and no admin exists yet
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('INITIAL_ADMIN_USERNAME') && props.getProperty('INITIAL_ADMIN_PASSWORD')) {
+    ensureUsersTable(ss);
+    ensureUsersTable(ss);
+  }
+
   Logger.log('DIVY IMPEX database sheets initialized successfully!');
 }
 
-/**
- * Handle HTTP GET Requests
- */
-function doGet(e) {
-  try {
-    if (!isAuthorized(e, null)) {
-      return createJsonResponse({ success: false, error: 'Unauthorized: Invalid or missing API security key.' });
-    }
+function handleReadAction_(action, params, authUser) {
+  switch (action) {
+    case 'getInitialData':
+      var cache = CacheService.getScriptCache();
+      var cached = cache.get('divy_initial_data_v1');
+      if (cached) {
+        return JSON.parse(cached);
+      }
+      var ss = getSpreadsheet();
+      var dataObj = {
+        companies: getTableData(SHEETS.COMPANIES, ss),
+        workers: getTableData(SHEETS.WORKERS, ss),
+        diamonds: getTableData(SHEETS.DIAMONDS, ss),
+        histories: getTableData(SHEETS.HISTORIES, ss)
+      };
+      try {
+        cache.put('divy_initial_data_v1', JSON.stringify(dataObj), 300);
+      } catch (ce) {}
+      return dataObj;
 
-    var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getInitialData';
-    var response;
+    case 'getCompanies':
+      return getTableData(SHEETS.COMPANIES);
 
-    switch (action) {
-      case 'getInitialData':
-        var cache = CacheService.getScriptCache();
-        var cached = cache.get('divy_initial_data_v1');
-        if (cached) {
-          response = JSON.parse(cached);
-          break;
-        }
-        var ss = getSpreadsheet();
-        response = {
-          companies: getTableData(SHEETS.COMPANIES, ss),
-          workers: getTableData(SHEETS.WORKERS, ss),
-          diamonds: getTableData(SHEETS.DIAMONDS, ss),
-          histories: getTableData(SHEETS.HISTORIES, ss)
-        };
-        try {
-          cache.put('divy_initial_data_v1', JSON.stringify(response), 300);
-        } catch (ce) {}
-        break;
+    case 'getWorkers':
+      return getTableData(SHEETS.WORKERS);
 
-      case 'getCompanies':
-        response = getTableData(SHEETS.COMPANIES);
-        break;
+    case 'getDiamonds':
+      return getTableData(SHEETS.DIAMONDS);
 
-      case 'getWorkers':
-        response = getTableData(SHEETS.WORKERS);
-        break;
+    case 'getHistory':
+      var query = (params && (params.diamondIdOrBarcode || params.query)) || '';
+      return getDiamondHistory(query);
 
-      case 'getDiamonds':
-        response = getTableData(SHEETS.DIAMONDS);
-        break;
+    case 'getUsers':
+      if (!authUser || authUser.role !== 'admin') {
+        throw new Error('Forbidden: Only Admin accounts can access system user accounts.');
+      }
+      return getUsers();
 
-      case 'getHistory':
-        var query = e.parameter.diamondIdOrBarcode || '';
-        response = getDiamondHistory(query);
-        break;
-
-      case 'getUsers':
-        response = getUsers();
-        break;
-
-      default:
-        response = { error: 'Unknown GET action: ' + action };
-    }
-
-    return createJsonResponse({ success: true, data: response });
-  } catch (err) {
-    return createJsonResponse({ success: false, error: err.toString() });
+    default:
+      throw new Error('Unknown read action: ' + action);
   }
 }
 
 /**
- * Handle HTTP POST Requests
+ * Handle HTTP GET Requests (Authenticated + Role-Checked)
+ */
+function doGet(e) {
+  try {
+    var action = (e && e.parameter && e.parameter.action) ? e.parameter.action : 'getInitialData';
+    var allowedRoles = action === 'getUsers' ? ['admin'] : ['admin', 'supervisor', 'worker'];
+    var authUser = requireAuth_(e, null, allowedRoles);
+    var response = handleReadAction_(action, e && e.parameter ? e.parameter : {}, authUser);
+    return createJsonResponse({ success: true, data: response });
+  } catch (err) {
+    return createJsonResponse({ success: false, error: err.message || err.toString() });
+  }
+}
+
+/**
+ * Handle HTTP POST Requests (Authenticated + Role-Based Authorization)
  */
 function doPost(e) {
-  var lock = LockService.getScriptLock();
-  // Wait up to 20 seconds for other operations to finish
-  var hasLock = lock.tryLock(20000);
-
-  if (!hasLock) {
-    return createJsonResponse({ success: false, error: 'Database is busy, please try again.' });
-  }
-
   try {
     var body = {};
     if (e && e.postData && e.postData.contents) {
       body = JSON.parse(e.postData.contents);
     }
 
-    if (!isAuthorized(e, body)) {
+    var cfg = getScriptConfig_();
+    if (!isApiKeyValid_(e, body, cfg)) {
       return createJsonResponse({ success: false, error: 'Unauthorized: Invalid or missing API security key.' });
     }
 
-    // Invalidate initial data cache on any mutation
-    try {
-      CacheService.getScriptCache().remove('divy_initial_data_v1');
-    } catch (ce) {}
-
     var action = body.action;
     var data = body.data || body;
-    var result;
 
-    switch (action) {
-      case 'addCompany':
-        result = addCompany(data);
-        break;
-
-      case 'updateCompany':
-        result = updateCompany(data.id, data);
-        break;
-
-      case 'deleteCompany':
-        result = deleteCompany(data.id || data);
-        break;
-
-      case 'addWorker':
-        result = addWorker(data);
-        break;
-
-      case 'updateWorker':
-        result = updateWorker(data.id, data);
-        break;
-
-      case 'deleteWorker':
-        result = deleteWorker(data.id || data);
-        break;
-
-      case 'receiveDiamondsBatch':
-        result = receiveDiamondsBatch(data);
-        break;
-
-      case 'updateDiamond':
-        result = updateDiamond(data);
-        break;
-
-      case 'assignDiamond':
-      case 'assignDiamondsBatch':
-        result = assignDiamondsBatch(data);
-        break;
-
-      case 'startWork':
-        result = startWork(data);
-        break;
-
-      case 'markWorkCompleted':
-        result = markWorkCompleted(data);
-        break;
-
-      case 'login':
-      case 'loginUser':
-        result = loginUser(data);
-        break;
-
-      case 'createUser':
-        result = createUser(data);
-        break;
-
-      case 'changeUserPassword':
-        result = changeUserPassword(data);
-        break;
-
-      case 'changeUserId':
-        result = changeUserId(data);
-        break;
-
-      case 'deleteUser':
-        result = deleteUser(data);
-        break;
-
-      case 'verifyAdminAccess':
-        result = verifyAdminAccess(data);
-        break;
-
-      case 'depositDiamond':
-        result = depositDiamond(data);
-        break;
-
-      case 'verifyDiamond':
-        result = verifyDiamond(data);
-        break;
-
-      case 'submitDiamondsToCompany':
-        result = submitDiamondsToCompany(data);
-        break;
-
-      case 'seedInitialData':
-        result = seedInitialData(data);
-        break;
-
-      default:
-        throw new Error('Unsupported POST action: ' + action);
+    // 1. Public Authentication Endpoints (no prior session token required)
+    if (action === 'login' || action === 'loginUser') {
+      return createJsonResponse({ success: true, data: loginUser(data) });
     }
 
-    return createJsonResponse({ success: true, data: result });
+    if (action === 'verifyAdminAccess') {
+      return createJsonResponse({ success: true, data: verifyAdminAccess(data) });
+    }
+
+    // 2. Authenticated Read Endpoints (handled over POST so session tokens never sit in URL query strings)
+    if (
+      action === 'getInitialData' ||
+      action === 'getCompanies' ||
+      action === 'getWorkers' ||
+      action === 'getDiamonds' ||
+      action === 'getHistory' ||
+      action === 'getUsers'
+    ) {
+      var readRoles = action === 'getUsers' ? ['admin'] : ['admin', 'supervisor', 'worker'];
+      var readUser = requireAuth_(e, body, readRoles);
+      var readRes = handleReadAction_(action, data, readUser);
+      return createJsonResponse({ success: true, data: readRes });
+    }
+
+    // 3. Mutating Endpoints: Require Script Lock + Signed Token + Role Check
+    var lock = LockService.getScriptLock();
+    var hasLock = lock.tryLock(20000);
+    if (!hasLock) {
+      return createJsonResponse({ success: false, error: 'Database is busy, please try again.' });
+    }
+
+    try {
+      var ADMIN_ONLY = ['admin'];
+      var OPS_ROLES = ['admin', 'supervisor'];
+      var WORK_ROLES = ['admin', 'supervisor', 'worker'];
+
+      var roleMap = {
+        createUser: ADMIN_ONLY,
+        changeUserPassword: ADMIN_ONLY,
+        changeUserId: ADMIN_ONLY,
+        deleteUser: ADMIN_ONLY,
+        addCompany: OPS_ROLES,
+        updateCompany: OPS_ROLES,
+        deleteCompany: OPS_ROLES,
+        addWorker: OPS_ROLES,
+        updateWorker: OPS_ROLES,
+        deleteWorker: OPS_ROLES,
+        receiveDiamondsBatch: OPS_ROLES,
+        updateDiamond: OPS_ROLES,
+        assignDiamond: OPS_ROLES,
+        assignDiamondsBatch: OPS_ROLES,
+        verifyDiamond: OPS_ROLES,
+        returnUnworkableDiamond: OPS_ROLES,
+        submitDiamondsToCompany: OPS_ROLES,
+        startWork: WORK_ROLES,
+        markWorkCompleted: WORK_ROLES,
+        depositDiamond: WORK_ROLES
+      };
+
+      var requiredRoles = roleMap[action];
+      if (!requiredRoles) {
+        throw new Error('Unsupported POST action: ' + action);
+      }
+
+      var authUser = requireAuth_(e, body, requiredRoles);
+
+      // Invalidate initial data cache on any mutation
+      try {
+        CacheService.getScriptCache().remove('divy_initial_data_v1');
+      } catch (ce) {}
+
+      var result;
+      switch (action) {
+        case 'addCompany':
+          result = addCompany(data);
+          break;
+
+        case 'updateCompany':
+          result = updateCompany(data.id, data);
+          break;
+
+        case 'deleteCompany':
+          result = deleteCompany(data.id || data);
+          break;
+
+        case 'addWorker':
+          result = addWorker(data);
+          break;
+
+        case 'updateWorker':
+          result = updateWorker(data.id, data);
+          break;
+
+        case 'deleteWorker':
+          result = deleteWorker(data.id || data);
+          break;
+
+        case 'receiveDiamondsBatch':
+          result = receiveDiamondsBatch(data);
+          break;
+
+        case 'updateDiamond':
+          result = updateDiamond(data);
+          break;
+
+        case 'assignDiamond':
+        case 'assignDiamondsBatch':
+          result = assignDiamondsBatch(data);
+          break;
+
+        case 'startWork':
+          result = startWork(data, authUser);
+          break;
+
+        case 'markWorkCompleted':
+          result = markWorkCompleted(data, authUser);
+          break;
+
+        case 'createUser':
+          result = createUser(data);
+          break;
+
+        case 'changeUserPassword':
+          result = changeUserPassword(data);
+          break;
+
+        case 'changeUserId':
+          result = changeUserId(data);
+          break;
+
+        case 'deleteUser':
+          result = deleteUser(data);
+          break;
+
+        case 'depositDiamond':
+          result = depositDiamond(data, authUser);
+          break;
+
+        case 'verifyDiamond':
+          result = verifyDiamond(data);
+          break;
+
+        case 'returnUnworkableDiamond':
+          result = returnUnworkableDiamond(data);
+          break;
+
+        case 'submitDiamondsToCompany':
+          result = submitDiamondsToCompany(data);
+          break;
+
+        default:
+          throw new Error('Unsupported POST action: ' + action);
+      }
+
+      return createJsonResponse({ success: true, data: result });
+    } finally {
+      lock.releaseLock();
+    }
   } catch (err) {
-    return createJsonResponse({ success: false, error: err.toString() });
-  } finally {
-    lock.releaseLock();
+    return createJsonResponse({ success: false, error: err.message || err.toString() });
   }
 }
 
@@ -873,19 +1046,45 @@ function assignDiamondsBatch(data) {
   }
 }
 
-function startWork(data) {
+function assertWorkerDiamondAccess_(diamondIdOrBarcode, authUser) {
+  if (!authUser || authUser.role !== 'worker') return null;
+  var diamonds = getTableData(SHEETS.DIAMONDS);
+  var target = null;
+  var cleanQ = String(diamondIdOrBarcode || '').trim().toUpperCase();
+  for (var i = 0; i < diamonds.length; i++) {
+    var d = diamonds[i];
+    if (String(d.id) === String(diamondIdOrBarcode) || String(d.barcode || '').trim().toUpperCase() === cleanQ) {
+      target = d;
+      break;
+    }
+  }
+  if (!target) {
+    throw new Error('Diamond not found.');
+  }
+  var assignedName = String(target.assignedWorkerName || '').trim().toLowerCase();
+  var workerName = String(authUser.name || '').trim().toLowerCase();
+  var assignedId = String(target.assignedWorkerId || '').trim();
+  var userWorkerId = String(authUser.workerId || '').trim();
+  if ((!userWorkerId || assignedId !== userWorkerId) && (!workerName || assignedName !== workerName)) {
+    throw new Error('Forbidden: You can only update diamonds assigned to your workbench.');
+  }
+  return target;
+}
+
+function startWork(data, authUser) {
   var barcode = String(data.barcode).trim().toUpperCase();
+  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
   var timeInfo = getFormattedTime();
 
   var updateData = { status: 'IN PROGRESS' };
-  updateRowInSheet(SHEETS.DIAMONDS, 'barcode', barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: '',
+    diamondId: data.diamondId ? String(data.diamondId) : '',
     barcode: barcode,
     action: 'Work Started',
-    performedBy: data.workerName || 'Worker',
+    performedBy: (authUser && authUser.name) || data.workerName || 'Worker',
     date: timeInfo.dateStr,
     time: timeInfo.timeStr,
     remarks: 'Production work in progress'
@@ -894,21 +1093,22 @@ function startWork(data) {
   return updateData;
 }
 
-function markWorkCompleted(data) {
+function markWorkCompleted(data, authUser) {
   var barcode = String(data.barcode).trim().toUpperCase();
+  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
   var timeInfo = getFormattedTime();
 
   var updateData = {
     status: 'WORK COMPLETED',
     completedDate: timeInfo.isoDate,
-    completedBy: data.workerName || 'Worker'
+    completedBy: (authUser && authUser.name) || data.workerName || 'Worker'
   };
 
-  updateRowInSheet(SHEETS.DIAMONDS, 'barcode', barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: '',
+    diamondId: data.diamondId ? String(data.diamondId) : '',
     barcode: barcode,
     action: 'Work Completed',
     performedBy: updateData.completedBy,
@@ -920,8 +1120,9 @@ function markWorkCompleted(data) {
   return updateData;
 }
 
-function depositDiamond(data) {
+function depositDiamond(data, authUser) {
   var barcode = String(data.barcode).trim().toUpperCase();
+  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
   var timeInfo = getFormattedTime();
 
   var updateData = {
@@ -929,14 +1130,14 @@ function depositDiamond(data) {
     depositedDate: timeInfo.isoDate
   };
 
-  updateRowInSheet(SHEETS.DIAMONDS, 'barcode', barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: '',
+    diamondId: data.diamondId ? String(data.diamondId) : '',
     barcode: barcode,
     action: 'Diamond Deposited',
-    performedBy: data.workerName || 'Worker',
+    performedBy: (authUser && authUser.name) || data.workerName || 'Worker',
     date: timeInfo.dateStr,
     time: timeInfo.timeStr,
     remarks: 'Returned to safe for barcode & weight verification'
@@ -987,6 +1188,38 @@ function verifyDiamond(data) {
     date: timeInfo.dateStr,
     time: timeInfo.timeStr,
     remarks: isApproved ? 'Approved & marked COMPLETED' : 'Flagged for REWORK'
+  });
+
+  return updateData;
+}
+
+function returnUnworkableDiamond(data) {
+  var barcode = String(data.barcode || '').trim().toUpperCase();
+  var returnedBy = data.returnedBy || 'QC Supervisor';
+  var remarks = data.remarks ? String(data.remarks).trim() : 'Returned unworked (Worker unable to work)';
+  var timeInfo = getFormattedTime();
+
+  var updateData = {
+    actualWeight: '',
+    verifiedDate: timeInfo.isoDate,
+    verifiedBy: returnedBy,
+    status: 'WORKER RETURN',
+    remarks: remarks
+  };
+
+  var idField = (data.diamondId && String(data.diamondId).trim() !== '') ? 'id' : 'barcode';
+  var idValue = (data.diamondId && String(data.diamondId).trim() !== '') ? String(data.diamondId).trim() : barcode;
+  updateRowInSheet(SHEETS.DIAMONDS, idField, idValue, updateData);
+
+  appendRowToSheet(SHEETS.HISTORIES, {
+    id: 'hist-' + Date.now() + '-ret',
+    diamondId: data.diamondId ? String(data.diamondId) : '',
+    barcode: barcode,
+    action: 'Returned (Unable to Work)',
+    performedBy: returnedBy,
+    date: timeInfo.dateStr,
+    time: timeInfo.timeStr,
+    remarks: remarks
   });
 
   return updateData;
@@ -1059,22 +1292,142 @@ function createJsonResponse(data) {
 }
 
 // =========================================================================
-// SECURE USER & PASSWORD MANAGEMENT (SHA-256 HASHED)
+// SECURE USER & PASSWORD MANAGEMENT (SALTED PBKDF2-HMAC-SHA256)
 // =========================================================================
 
-function hashPassword(plainPassword) {
-  var raw = String(plainPassword || '').trim();
-  if (!raw) return '';
-  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+var PBKDF2_ITERATIONS = 10000;
+
+function toByteArray_(bytesLike) {
+  var out = [];
+  for (var i = 0; i < bytesLike.length; i++) {
+    var b = bytesLike[i] & 0xff;
+    out.push(b > 127 ? b - 256 : b);
+  }
+  return out;
+}
+
+function bytesToHex_(bytes) {
   var hex = '';
-  for (var i = 0; i < digest.length; i++) {
-    var byteVal = digest[i];
+  for (var i = 0; i < bytes.length; i++) {
+    var byteVal = bytes[i];
     if (byteVal < 0) byteVal += 256;
     var byteHex = byteVal.toString(16);
     if (byteHex.length === 1) hex += '0';
     hex += byteHex;
   }
   return hex;
+}
+
+function generateRandomHex_(byteLength) {
+  var seed = Utilities.getUuid() + '|' + Utilities.getUuid() + '|' + Date.now() + '|' + Math.random();
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, seed, Utilities.Charset.UTF_8);
+  var fullHex = bytesToHex_(digest);
+  var targetLen = (byteLength || 16) * 2;
+  while (fullHex.length < targetLen) {
+    var extraSeed = fullHex + '|' + Utilities.getUuid() + '|' + Math.random();
+    fullHex += bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, extraSeed, Utilities.Charset.UTF_8));
+  }
+  return fullHex.substring(0, targetLen);
+}
+
+function legacySha256_(plainPassword) {
+  var raw = String(plainPassword || '').trim();
+  if (!raw) return '';
+  var digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, raw, Utilities.Charset.UTF_8);
+  return bytesToHex_(digest);
+}
+
+function pbkdf2HmacSha256_(plainPassword, saltHex, iterations) {
+  var pwdBytes = toByteArray_(Utilities.newBlob(String(plainPassword)).getBytes());
+  var saltBytes = toByteArray_(Utilities.newBlob(String(saltHex)).getBytes());
+  // RFC 2898 PBKDF2 single 32-byte block: salt || INT_32_BE(1)
+  var blockInput = saltBytes.concat([0, 0, 0, 1]);
+
+  var u = Utilities.computeHmacSha256Signature(blockInput, pwdBytes);
+  var t = toByteArray_(u);
+
+  for (var i = 2; i <= iterations; i++) {
+    u = Utilities.computeHmacSha256Signature(toByteArray_(u), pwdBytes);
+    for (var k = 0; k < t.length; k++) {
+      var xored = (t[k] ^ u[k]) & 0xff;
+      t[k] = xored > 127 ? xored - 256 : xored;
+    }
+  }
+  return bytesToHex_(t);
+}
+
+function hashPassword(plainPassword, existingSalt, iterations) {
+  var raw = String(plainPassword || '').trim();
+  if (!raw) return '';
+  var salt = existingSalt || generateRandomHex_(16); // Unique 128-bit random salt
+  var iters = iterations || PBKDF2_ITERATIONS;
+  var derivedHex = pbkdf2HmacSha256_(raw, salt, iters);
+  return 'pbkdf2_sha256$' + iters + '$' + salt + '$' + derivedHex;
+}
+
+function verifyPassword_(plainPassword, storedHash) {
+  var raw = String(plainPassword || '').trim();
+  var stored = String(storedHash || '').trim();
+  if (!raw || !stored) return { valid: false, needsRehash: false };
+
+  if (stored.indexOf('pbkdf2_sha256$') === 0) {
+    var parts = stored.split('$');
+    if (parts.length !== 4) return { valid: false, needsRehash: false };
+    var iters = parseInt(parts[1], 10);
+    var salt = parts[2];
+    var expected = parts[3];
+    if (!iters || iters < 1000 || !salt || !expected) return { valid: false, needsRehash: false };
+    var actual = pbkdf2HmacSha256_(raw, salt, iters);
+    return {
+      valid: constantTimeEquals_(actual, expected),
+      needsRehash: iters < PBKDF2_ITERATIONS
+    };
+  }
+
+  // Backward-compatible verification for existing legacy 64-char SHA-256 records in Sheets,
+  // flagged for immediate transparent upgrade to salted PBKDF2 on successful login.
+  if (/^[a-f0-9]{64}$/i.test(stored)) {
+    var legacyActual = legacySha256_(raw);
+    return {
+      valid: constantTimeEquals_(legacyActual.toLowerCase(), stored.toLowerCase()),
+      needsRehash: true
+    };
+  }
+
+  return { valid: false, needsRehash: false };
+}
+
+function bootstrapInitialAdminFromProps_(sheet) {
+  var props = PropertiesService.getScriptProperties();
+  var username = (props.getProperty('INITIAL_ADMIN_USERNAME') || '').trim();
+  var password = (props.getProperty('INITIAL_ADMIN_PASSWORD') || '').trim();
+  var name = (props.getProperty('INITIAL_ADMIN_NAME') || 'Admin Manager').trim();
+  var email = (props.getProperty('INITIAL_ADMIN_EMAIL') || '').trim();
+
+  if (!username || !password) {
+    throw new Error(
+      'Initial Admin account not configured. Set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD in Apps Script > Project Settings > Script Properties, then run bootstrapInitialAdmin().'
+    );
+  }
+  if (password.length < 8) {
+    throw new Error('INITIAL_ADMIN_PASSWORD must be at least 8 characters long.');
+  }
+
+  var timeInfo = getFormattedTime();
+  sheet.appendRow([
+    'usr-admin-' + Date.now(),
+    username,
+    hashPassword(password),
+    'admin',
+    name,
+    email,
+    'ACTIVE',
+    timeInfo.dateStr
+  ]);
+
+  // Immediately delete the plaintext initial password from Script Properties after creation
+  props.deleteProperty('INITIAL_ADMIN_PASSWORD');
+  Logger.log('Initial admin "' + username + '" created securely. INITIAL_ADMIN_PASSWORD has been removed from Script Properties.');
 }
 
 function ensureUsersTable(ss) {
@@ -1092,21 +1445,83 @@ function ensureUsersTable(ss) {
     sheet.setFrozenRows(1);
   }
 
-  // Pre-seed default Admin account if sheet is empty
-  if (sheet.getLastRow() <= 1) {
-    var timeInfo = getFormattedTime();
-    sheet.appendRow([
-      'usr-admin',
-      'admin',
-      hashPassword('admin123'),
-      'admin',
-      'Admin Manager',
-      'admin@divyimpex.com',
-      'ACTIVE',
-      timeInfo.dateStr
-    ]);
+  // Only bootstrap from Script Properties if NO active admin account exists in the sheet
+  var existingUsers = getTableData(SHEETS.USERS, ss);
+  var hasAdmin = existingUsers.some(function (u) {
+    return String(u.role || '').trim().toLowerCase() === 'admin';
+  });
+
+  if (!hasAdmin) {
+    bootstrapInitialAdminFromProps_(sheet);
   }
+
   return sheet;
+}
+
+/**
+ * Run manually from the Apps Script Editor after setting INITIAL_ADMIN_USERNAME
+ * and INITIAL_ADMIN_PASSWORD in Script Properties (if no admin exists yet).
+ */
+function bootstrapInitialAdmin() {
+  var ss = getSpreadsheet();
+  ensureUsersTable(ss);
+}
+
+/**
+ * SECURE ADMIN PASSWORD RESET (Run directly from Google Apps Script Editor)
+ * 1. Go to Project Settings > Script Properties and add:
+ *    - RESET_ADMIN_NEW_PASSWORD = <strong new password, min 8 chars>
+ *    - (Optional) RESET_ADMIN_USERNAME = <admin username to reset; defaults to first admin account>
+ * 2. Run resetAdminPasswordFromProperties() from the Apps Script toolbar.
+ * 3. Temporary reset properties are deleted immediately and all active sessions are rotated.
+ */
+function resetAdminPasswordFromProperties() {
+  var props = PropertiesService.getScriptProperties();
+  var targetUsername = (props.getProperty('RESET_ADMIN_USERNAME') || '').trim().toLowerCase();
+  var newPassword = (props.getProperty('RESET_ADMIN_NEW_PASSWORD') || '').trim();
+
+  if (!newPassword || newPassword.length < 8) {
+    throw new Error('Set RESET_ADMIN_NEW_PASSWORD (minimum 8 characters) in Script Properties before running this function.');
+  }
+
+  var ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(SHEETS.USERS);
+  if (!sheet || sheet.getLastRow() <= 1) {
+    throw new Error('Users sheet has no existing accounts. Run bootstrapInitialAdmin() instead.');
+  }
+
+  var users = getTableData(SHEETS.USERS, ss);
+  var target = null;
+  for (var i = 0; i < users.length; i++) {
+    var isRoleAdmin = String(users[i].role || '').trim().toLowerCase() === 'admin';
+    if (targetUsername) {
+      if (String(users[i].username || '').trim().toLowerCase() === targetUsername) {
+        target = users[i];
+        break;
+      }
+    } else if (isRoleAdmin) {
+      target = users[i];
+      break;
+    }
+  }
+
+  if (!target) {
+    throw new Error('Target admin account not found in Users sheet.');
+  }
+
+  updateRowInSheet(SHEETS.USERS, 'id', target.id, {
+    passwordHash: hashPassword(newPassword)
+  });
+
+  // Rotate signing secret so all existing tokens issued with old credentials are revoked
+  props.setProperty('SESSION_SIGNING_SECRET', generateRandomHex_(32));
+
+  // Immediately delete temporary reset properties
+  props.deleteProperty('RESET_ADMIN_NEW_PASSWORD');
+  props.deleteProperty('RESET_ADMIN_USERNAME');
+  props.deleteProperty('INITIAL_ADMIN_PASSWORD');
+
+  Logger.log('Password rotated securely with salted PBKDF2-HMAC-SHA256 for admin "' + target.username + '". Temporary reset properties removed.');
 }
 
 function getUsers() {
@@ -1134,7 +1549,6 @@ function loginUser(data) {
     return { success: false, message: 'Username and password are required.' };
   }
 
-  var hash = hashPassword(password);
   var users = getTableData(SHEETS.USERS);
   var found = null;
   for (var i = 0; i < users.length; i++) {
@@ -1144,20 +1558,42 @@ function loginUser(data) {
     }
   }
 
-  if (!found || String(found.passwordHash).trim() !== hash) {
+  if (!found) {
     return { success: false, message: 'Invalid username or password!' };
   }
 
+  if (found.status && String(found.status).trim().toUpperCase() !== 'ACTIVE') {
+    return { success: false, message: 'This account has been deactivated. Contact Admin.' };
+  }
+
+  var check = verifyPassword_(password, found.passwordHash);
+  if (!check.valid) {
+    return { success: false, message: 'Invalid username or password!' };
+  }
+
+  // Upgrade legacy unsalted or lower-iteration hashes seamlessly on login
+  if (check.needsRehash) {
+    try {
+      updateRowInSheet(SHEETS.USERS, 'id', found.id, {
+        passwordHash: hashPassword(password)
+      });
+    } catch (rehashErr) {}
+  }
+
+  var userPayload = {
+    id: found.id,
+    username: found.username,
+    name: found.name,
+    role: String(found.role || 'worker').trim().toLowerCase(),
+    email: found.email || '',
+    workerId: found.workerId || '',
+    status: found.status || 'ACTIVE'
+  };
+
   return {
     success: true,
-    user: {
-      id: found.id,
-      username: found.username,
-      name: found.name,
-      role: found.role || 'worker',
-      email: found.email || '',
-      status: found.status || 'ACTIVE'
-    }
+    user: userPayload,
+    sessionToken: signSessionToken_(userPayload)
   };
 }
 
@@ -1172,6 +1608,9 @@ function createUser(data) {
   if (!username) return { success: false, message: 'User ID is required.' };
   if (!password || password.length < 4) return { success: false, message: 'Password must be at least 4 characters.' };
   if (!name) return { success: false, message: 'Full Name is required.' };
+  if (['admin', 'supervisor', 'worker'].indexOf(role) === -1) {
+    return { success: false, message: 'Invalid role specified.' };
+  }
 
   var users = getTableData(SHEETS.USERS);
   for (var i = 0; i < users.length; i++) {
@@ -1215,30 +1654,45 @@ function changeUserPassword(data) {
   if (!username) return { success: false, message: 'User ID is required.' };
   if (!newPassword || newPassword.length < 4) return { success: false, message: 'New password must be at least 4 characters.' };
 
+  var users = getTableData(SHEETS.USERS);
+  var target = null;
+  for (var i = 0; i < users.length; i++) {
+    if (String(users[i].username || '').trim().toLowerCase() === username) {
+      target = users[i];
+      break;
+    }
+  }
+  if (!target) return { success: false, message: 'User "' + username + '" not found in database.' };
+
   var newHash = hashPassword(newPassword);
-  updateRowInSheet(SHEETS.USERS, 'username', username, {
+  updateRowInSheet(SHEETS.USERS, 'id', target.id, {
     passwordHash: newHash
   });
 
-  return { success: true, message: 'Password for "' + username + '" successfully updated in database!' };
+  return { success: true, message: 'Password for "' + target.username + '" successfully updated in database!' };
 }
 
 function changeUserId(data) {
   ensureUsersTable();
-  var oldUsername = String(data.oldUsername || '').trim();
+  var oldUsername = String(data.oldUsername || '').trim().toLowerCase();
   var newUsername = String(data.newUsername || '').trim();
 
   if (!newUsername) return { success: false, message: 'New User ID cannot be empty.' };
 
   var users = getTableData(SHEETS.USERS);
-  var conflict = users.some(function (u) {
-    return String(u.username).trim().toLowerCase() === newUsername.toLowerCase();
-  });
+  var target = null;
+  var conflict = false;
+  for (var i = 0; i < users.length; i++) {
+    var uname = String(users[i].username || '').trim().toLowerCase();
+    if (uname === oldUsername) target = users[i];
+    if (uname === newUsername.toLowerCase()) conflict = true;
+  }
+  if (!target) return { success: false, message: 'Original User ID not found in database.' };
   if (conflict) {
     return { success: false, message: 'User ID "' + newUsername + '" is already taken in database!' };
   }
 
-  updateRowInSheet(SHEETS.USERS, 'username', oldUsername, {
+  updateRowInSheet(SHEETS.USERS, 'id', target.id, {
     username: newUsername
   });
 
@@ -1253,37 +1707,62 @@ function deleteUser(data) {
   var adminCount = 0;
   var target = null;
   for (var i = 0; i < users.length; i++) {
-    if (users[i].role === 'admin') adminCount++;
+    if (String(users[i].role || '').trim().toLowerCase() === 'admin') adminCount++;
     if (String(users[i].username).trim().toLowerCase() === username) {
       target = users[i];
     }
   }
 
   if (!target) return { success: false, message: 'User not found in database.' };
-  if (target.role === 'admin' && adminCount <= 1) {
+  if (String(target.role || '').trim().toLowerCase() === 'admin' && adminCount <= 1) {
     return { success: false, message: 'Cannot delete the only remaining Admin account in database!' };
   }
 
-  deleteRowFromSheet(SHEETS.USERS, 'username', username);
-  return { success: true, message: 'User "' + username + '" deleted from database.' };
+  deleteRowFromSheet(SHEETS.USERS, 'id', target.id);
+  return { success: true, message: 'User "' + target.username + '" deleted from database.' };
 }
 
 function verifyAdminAccess(data) {
   var inputKey = String((data && data.key) || '').trim();
-  if (!inputKey) return { success: false, message: 'Security key or password is required.' };
+  if (!inputKey) return { success: false, message: 'Security key or admin password is required.' };
 
-  // Check 1: Matches server-side API_SECRET (only configured inside private Google Apps Script)
-  if (typeof API_SECRET !== 'undefined' && API_SECRET && inputKey === API_SECRET) {
-    return { success: true };
+  // Check 1: Matches optional ADMIN_PORTAL_KEY stored solely in Script Properties
+  var cfg = getScriptConfig_();
+  if (cfg.adminPortalKey && constantTimeEquals_(inputKey, cfg.adminPortalKey)) {
+    var portalSessionUser = {
+      id: 'usr-admin-portal',
+      username: 'admin-portal',
+      role: 'admin',
+      name: 'Admin Portal',
+      isPortalSession: true
+    };
+    return {
+      success: true,
+      sessionToken: signSessionToken_(portalSessionUser)
+    };
   }
 
-  // Check 2: Matches any Admin account password in the database (via SHA-256 hash comparison)
+  // Check 2: Matches any active Admin account's salted PBKDF2 hash in Users table
   ensureUsersTable();
-  var inputHash = hashPassword(inputKey);
   var users = getTableData(SHEETS.USERS);
   for (var i = 0; i < users.length; i++) {
-    if (users[i].role === 'admin' && String(users[i].passwordHash).trim() === inputHash) {
-      return { success: true };
+    var u = users[i];
+    if (
+      String(u.role || '').trim().toLowerCase() === 'admin' &&
+      (!u.status || String(u.status).trim().toUpperCase() === 'ACTIVE')
+    ) {
+      var check = verifyPassword_(inputKey, u.passwordHash);
+      if (check.valid) {
+        if (check.needsRehash) {
+          try {
+            updateRowInSheet(SHEETS.USERS, 'id', u.id, { passwordHash: hashPassword(inputKey) });
+          } catch (rehashErr) {}
+        }
+        return {
+          success: true,
+          sessionToken: signSessionToken_(u)
+        };
+      }
     }
   }
 

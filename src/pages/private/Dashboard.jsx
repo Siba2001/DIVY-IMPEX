@@ -117,9 +117,10 @@ const Dashboard = () => {
   const navigate = useNavigate();
   const kpis = getKpis();
 
-  // Prepare Date-wise data for charts from actual diamonds data
+  // Prepare Date-wise data for charts from workable diamonds (excluding unworked 'WORKER RETURN')
+  const workableDiamonds = diamonds.filter((d) => d.status !== 'WORKER RETURN');
   const dateWiseMap = {};
-  diamonds.forEach((d) => {
+  workableDiamonds.forEach((d) => {
     const dDate = d.receivedDate || '2026-10-01';
     if (!dateWiseMap[dDate]) {
       dateWiseMap[dDate] = { date: dDate, received: 0, completed: 0, pending: 0 };
@@ -137,7 +138,7 @@ const Dashboard = () => {
 
   // Company-wise distribution data
   const companyDataMap = {};
-  diamonds.forEach((d) => {
+  workableDiamonds.forEach((d) => {
     const code = d.companyCode || 'COMP';
     if (!companyDataMap[code]) {
       companyDataMap[code] = 0;
@@ -156,15 +157,17 @@ const Dashboard = () => {
     };
   });
 
-  // Company summary table calculations
+  // Company summary table calculations (Worker Return kept separate so it does not inflate Received/Stock)
   const companySummaries = companies.map((c) => {
-    const compDiamonds = diamonds.filter((d) => d.companyId === c.id);
+    const allCompDiamonds = diamonds.filter((d) => d.companyId === c.id);
+    const compDiamonds = allCompDiamonds.filter((d) => d.status !== 'WORKER RETURN');
     const received = compDiamonds.length;
     const submitted = compDiamonds.filter((d) => d.status === 'RETURNED').length;
     const inFactory = received - submitted;
     const completed = compDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
     const inProduction = compDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
     const pending = compDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
+    const workerReturn = allCompDiamonds.filter((d) => d.status === 'WORKER RETURN').length;
 
     return {
       id: c.id,
@@ -175,7 +178,8 @@ const Dashboard = () => {
       inProduction,
       pending,
       completed,
-      submitted
+      submitted,
+      workerReturn
     };
   });
 
@@ -374,13 +378,14 @@ const Dashboard = () => {
                 <th className="text-nowrap text-center">In Production</th>
                 <th className="text-nowrap text-center">Completed (Ready)</th>
                 <th className="text-nowrap text-center">Submitted to Company</th>
+                <th className="text-nowrap text-center">Worker Return</th>
                 <th className="text-end text-nowrap">Action</th>
               </tr>
             </thead>
             <tbody>
               {companySummaries.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-center py-4 text-muted">
+                  <td colSpan="9" className="text-center py-4 text-muted">
                     No client companies found. Click "View All Companies" to register your first partner.
                   </td>
                 </tr>
@@ -418,6 +423,11 @@ const Dashboard = () => {
                   <td className="text-center">
                     <span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#F5F3FF', color: '#7C3AED', border: '1px solid #DDD6FE' }}>
                       {comp.submitted}
+                    </span>
+                  </td>
+                  <td className="text-center">
+                    <span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#FFF7ED', color: '#C2410C', border: '1px solid #FED7AA' }}>
+                      {comp.workerReturn}
                     </span>
                   </td>
                   <td className="text-end text-nowrap">

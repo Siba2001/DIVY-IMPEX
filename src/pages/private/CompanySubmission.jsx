@@ -66,6 +66,8 @@ const CompanySubmission = () => {
       const matchSearch =
         !term ||
         (d.barcode && d.barcode.toLowerCase().includes(term)) ||
+        (d.serialNo && String(d.serialNo).toLowerCase().includes(term)) ||
+        (d.roughCutNo && String(d.roughCutNo).toLowerCase().includes(term)) ||
         (d.assignedWorkerName && d.assignedWorkerName.toLowerCase().includes(term)) ||
         (d.companyName && d.companyName.toLowerCase().includes(term));
       return matchCompany && matchSearch;
@@ -330,6 +332,8 @@ const CompanySubmission = () => {
     if (!filteredReadyDiamonds.length) return;
     const rows = filteredReadyDiamonds.map((d) => ({
       'Barcode': d.barcode,
+      'Serial No': d.serialNo || '-',
+      'Rough No': d.roughCutNo || '-',
       'Company': d.companyName,
       'Code': d.companyCode,
       'Shape': d.shape || d.size || '-',
@@ -681,19 +685,36 @@ const CompanySubmission = () => {
                         </td>
                         <td>
                           <span className="font-heading fw-bold text-navy fs-6">{d.barcode}</span>
-                          {d.roughCutNo ? (
-                            <div className="mt-0.5">
-                              <span
-                                className="badge font-mono rounded-pill px-2 py-0.5"
-                                style={{
-                                  backgroundColor: '#F1F5F9',
-                                  color: '#334155',
-                                  border: '1px solid #CBD5E1',
-                                  fontSize: '0.7rem'
-                                }}
-                              >
-                                Rough: #{d.roughCutNo}
-                              </span>
+                          {(d.serialNo || d.roughCutNo) ? (
+                            <div className="mt-1 d-flex flex-wrap gap-1">
+                              {d.serialNo && (
+                                <span
+                                  className="badge font-mono rounded-pill px-2 py-0.5"
+                                  style={{
+                                    backgroundColor: '#FEF3C7',
+                                    color: '#92400E',
+                                    border: '1px solid #FDE68A',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  Sr: #{d.serialNo}
+                                </span>
+                              )}
+                              {d.roughCutNo && (
+                                <span
+                                  className="badge font-mono rounded-pill px-2 py-0.5"
+                                  style={{
+                                    backgroundColor: '#F1F5F9',
+                                    color: '#334155',
+                                    border: '1px solid #CBD5E1',
+                                    fontSize: '0.7rem',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  Rough: #{d.roughCutNo}
+                                </span>
+                              )}
                             </div>
                           ) : null}
                         </td>
@@ -1083,21 +1104,60 @@ const CompanySubmission = () => {
                               </tr>
                             </thead>
                             <tbody>
-                              {(dp.diamonds || []).map((dSnap, idx) => (
-                                <tr key={dSnap.id || idx}>
-                                  <td>{idx + 1}</td>
-                                  <td>
-                                    <span className="font-heading fw-bold text-navy font-monospace">{dSnap.barcode}</span>
-                                  </td>
-                                  <td>{dSnap.shape || dSnap.size || '-'}</td>
-                                  <td className="text-muted">{parseFloat(dSnap.weight || 0).toFixed(3)} ct</td>
-                                  <td className="fw-bold text-navy">{parseFloat(dSnap.actualWeight || 0).toFixed(3)} ct</td>
-                                  <td className="text-danger">
-                                    {(parseFloat(dSnap.actualWeight || 0) - parseFloat(dSnap.weight || 0)).toFixed(3)} ct
-                                  </td>
-                                  <td>{dSnap.workerName || '-'}</td>
-                                </tr>
-                              ))}
+                              {(dp.diamonds || []).map((dSnap, idx) => {
+                                const liveMatch = diamonds.find(
+                                  (dm) => (dSnap.id && dm.id === dSnap.id) || dm.barcode === dSnap.barcode
+                                );
+                                const slNo = dSnap.serialNo || liveMatch?.serialNo;
+                                const roughNo = dSnap.roughCutNo || liveMatch?.roughCutNo;
+                                return (
+                                  <tr key={dSnap.id || idx}>
+                                    <td>{idx + 1}</td>
+                                    <td>
+                                      <span className="font-heading fw-bold text-navy font-monospace">{dSnap.barcode}</span>
+                                      {(slNo || roughNo) && (
+                                        <div className="d-flex flex-wrap gap-1 mt-0.5">
+                                          {slNo && (
+                                            <span
+                                              className="badge font-mono rounded-pill px-1.5 py-0"
+                                              style={{
+                                                backgroundColor: '#FEF3C7',
+                                                color: '#92400E',
+                                                border: '1px solid #FDE68A',
+                                                fontSize: '0.68rem',
+                                                fontWeight: 600
+                                              }}
+                                            >
+                                              Sr: #{slNo}
+                                            </span>
+                                          )}
+                                          {roughNo && (
+                                            <span
+                                              className="badge font-mono rounded-pill px-1.5 py-0"
+                                              style={{
+                                                backgroundColor: '#F1F5F9',
+                                                color: '#334155',
+                                                border: '1px solid #CBD5E1',
+                                                fontSize: '0.68rem',
+                                                fontWeight: 600
+                                              }}
+                                            >
+                                              Rough: #{roughNo}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td>{dSnap.shape || dSnap.size || '-'}</td>
+                                    <td className="text-muted">{parseFloat(dSnap.weight || 0).toFixed(3)} ct</td>
+                                    <td className="fw-bold text-navy">{parseFloat(dSnap.actualWeight || 0).toFixed(3)} ct</td>
+                                    <td className="text-danger">
+                                      {(parseFloat(dSnap.actualWeight || 0) - parseFloat(dSnap.weight || 0)).toFixed(3)} ct
+                                    </td>
+                                    <td>{dSnap.workerName || '-'}</td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                             <tfoot className="table-light fw-bold">
                               <tr>
@@ -1240,7 +1300,9 @@ const CompanySubmission = () => {
                     <div className="d-flex flex-wrap gap-1.5 p-2 bg-white rounded border" style={{ maxHeight: '110px', overflowY: 'auto' }}>
                       {selectedCalculations.selectedList.map((d) => (
                         <span key={d.id} className="badge bg-light text-navy border font-monospace">
-                          {d.barcode}{d.roughCutNo ? ` (R #${d.roughCutNo})` : ''}
+                          {d.barcode}
+                          {d.serialNo ? ` (Sr #${d.serialNo})` : ''}
+                          {d.roughCutNo ? ` (R #${d.roughCutNo})` : ''}
                         </span>
                       ))}
                     </div>
@@ -1343,16 +1405,32 @@ const CompanySubmission = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {(printableDispatch.diamonds || []).map((dSnap, idx) => (
-                      <tr key={idx}>
-                        <td>{idx + 1}</td>
-                        <td className="font-monospace fw-bold">{dSnap.barcode}</td>
-                        <td>{dSnap.shape || dSnap.size || '-'}</td>
-                        <td>{parseFloat(dSnap.weight || 0).toFixed(3)} ct</td>
-                        <td className="fw-bold">{parseFloat(dSnap.actualWeight || 0).toFixed(3)} ct</td>
-                        <td>{(parseFloat(dSnap.actualWeight || 0) - parseFloat(dSnap.weight || 0)).toFixed(3)} ct</td>
-                      </tr>
-                    ))}
+                    {(printableDispatch.diamonds || []).map((dSnap, idx) => {
+                      const liveMatch = diamonds.find(
+                        (dm) => (dSnap.id && dm.id === dSnap.id) || dm.barcode === dSnap.barcode
+                      );
+                      const slNo = dSnap.serialNo || liveMatch?.serialNo;
+                      const roughNo = dSnap.roughCutNo || liveMatch?.roughCutNo;
+                      return (
+                        <tr key={idx}>
+                          <td>{idx + 1}</td>
+                          <td className="font-monospace fw-bold">
+                            {dSnap.barcode}
+                            {(slNo || roughNo) && (
+                              <div className="small fw-normal text-muted" style={{ fontSize: '0.72rem' }}>
+                                {slNo ? `Sr: #${slNo}` : ''}
+                                {slNo && roughNo ? ' • ' : ''}
+                                {roughNo ? `Rough: #${roughNo}` : ''}
+                              </div>
+                            )}
+                          </td>
+                          <td>{dSnap.shape || dSnap.size || '-'}</td>
+                          <td>{parseFloat(dSnap.weight || 0).toFixed(3)} ct</td>
+                          <td className="fw-bold">{parseFloat(dSnap.actualWeight || 0).toFixed(3)} ct</td>
+                          <td>{(parseFloat(dSnap.actualWeight || 0) - parseFloat(dSnap.weight || 0)).toFixed(3)} ct</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                   <tfoot className="table-light fw-bold">
                     <tr>

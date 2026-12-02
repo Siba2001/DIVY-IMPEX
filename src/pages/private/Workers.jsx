@@ -209,7 +209,8 @@ const Workers = () => {
                 </tr>
               ) : (
                 filteredWorkers.map((w) => {
-                  const wDiamonds = diamonds.filter((d) => d.assignedWorkerId === w.id);
+                  const allWDiamonds = diamonds.filter((d) => d.assignedWorkerId === w.id);
+                  const wDiamonds = allWDiamonds.filter((d) => d.status !== 'WORKER RETURN');
                   const totalAssigned = wDiamonds.length;
                   const inProgress = wDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
                   const completed = wDiamonds.filter((d) => ['COMPLETED', 'VERIFIED', 'DEPOSITED'].includes(d.status)).length;

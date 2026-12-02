@@ -63,27 +63,26 @@ graph LR
 3. Click **Run**.
 
 > [!TIP]
-> **Getting `TypeError: Cannot read properties of null (reading 'getSheetByName')`?**
-> This happens if you opened Apps Script directly at `script.google.com` (standalone script) rather than from inside a Google Sheet.
-> **Quick Fix**:
-> 1. Copy your Google Sheet URL from your browser address bar (e.g. `https://docs.google.com/spreadsheets/d/.../edit`).
-> 2. In `Code.gs` at line 28, paste your URL:
->    ```javascript
->    var SPREADSHEET_URL_OR_ID = 'https://docs.google.com/spreadsheets/d/YOUR_SHEET_ID/edit';
->    ```
-> 3. Save (<kbd>Ctrl</kbd> + <kbd>S</kbd>) and click **Run** again!
+> **Standalone Script (`TypeError: Cannot read properties of null` / Missing Spreadsheet Config)**
+> Never hardcode your Spreadsheet ID, URL, API secret, or passwords inside `Code.gs`.
+> Store them securely in Google Apps Script **Project Settings > Script Properties**:
+> - `SPREADSHEET_URL_OR_ID`: Your Google Sheet URL or ID (required for standalone scripts)
+> - `INITIAL_ADMIN_USERNAME`: Initial admin login ID (e.g., `admin`)
+> - `INITIAL_ADMIN_PASSWORD`: Strong temporary bootstrap password
+> - `API_SECRET` *(optional)*: Extra shared key matching `VITE_API_SECRET`
+> - `ADMIN_PORTAL_KEY` *(optional)*: Separate master key for unlocking `/admin`
 
-4. **Authorize permissions**:
+4. **Create Initial Admin Account (Bootstrap)**:
+   - Set `INITIAL_ADMIN_USERNAME` and `INITIAL_ADMIN_PASSWORD` in **Project Settings > Script Properties**.
+   - Run **`setupDatabase`** (or **`bootstrapInitialAdmin`**) from the Apps Script toolbar.
+   - `INITIAL_ADMIN_PASSWORD` is automatically removed from Script Properties immediately after the admin account is created.
+5. **Authorize permissions**:
    - Google will show an *"Authorization Required"* dialog.
    - Click **Review permissions**.
    - Choose your Google account.
    - If prompted with *"Google hasn't verified this app"*, click **Advanced** (bottom left), then click **Go to DIVY-IMPEX-BACKEND (unsafe)**.
    - Click **Allow**.
-5. Switch back to your Google Spreadsheet tab! You will see 4 stylized sheets auto-generated:
-   - `Companies`
-   - `Workers`
-   - `Diamonds`
-   - `Histories`
+6. Switch back to your Google Spreadsheet tab! You will see the database sheets (`Companies`, `Workers`, `Diamonds`, `Histories`, `Users`).
 
 ---
 

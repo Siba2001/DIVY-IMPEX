@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { apiService, STORAGE_KEYS, normalizeDiamond } from '../services/apiService';
+import { useAuth } from './AuthContext';
 
 const DiamondContext = createContext();
 
@@ -36,11 +37,15 @@ const saveLocalCache = (companies, workers, diamonds, histories = []) => {
 };
 
 export const DiamondProvider = ({ children }) => {
-  const initialCache = getInitialLocalCache();
+  const { isAuthenticated } = useAuth();
+  const initialCache = isAuthenticated
+    ? getInitialLocalCache()
+    : { companies: [], workers: [], diamonds: [], histories: [] };
   const [companies, setCompanies] = useState(initialCache.companies);
   const [workers, setWorkers] = useState(initialCache.workers);
   const [diamonds, setDiamonds] = useState(initialCache.diamonds);
   const [dispatches, setDispatches] = useState(() => {
+    if (!isAuthenticated) return [];
     try {
       return JSON.parse(localStorage.getItem(STORAGE_KEYS.DISPATCHES) || '[]');
     } catch (e) {
@@ -49,7 +54,7 @@ export const DiamondProvider = ({ children }) => {
   });
 
   const hasCachedData = initialCache.companies.length > 0 || initialCache.workers.length > 0 || initialCache.diamonds.length > 0;
-  const [loading, setLoading] = useState(!hasCachedData);
+  const [loading, setLoading] = useState(isAuthenticated ? !hasCachedData : false);
   const [toastMessage, setToastMessage] = useState(null);
   const [syncError, setSyncError] = useState(null);
   const [toastTimer, setToastTimer] = useState(null);
@@ -104,9 +109,29 @@ export const DiamondProvider = ({ children }) => {
   }, [hasCachedData]);
 
   useEffect(() => {
-    // If local cache is empty (e.g. fresh session or pulled code), force refresh to fetch directly from Google Sheet
+    if (!isAuthenticated) {
+      setCompanies([]);
+      setWorkers([]);
+      setDiamonds([]);
+      setDispatches([]);
+      setSyncError(null);
+      setLoading(false);
+      try {
+        localStorage.removeItem(CACHE_KEY);
+        [
+          STORAGE_KEYS.COMPANIES,
+          STORAGE_KEYS.WORKERS,
+          STORAGE_KEYS.DIAMONDS,
+          STORAGE_KEYS.HISTORIES,
+          STORAGE_KEYS.DISPATCHES,
+        ].forEach((k) => localStorage.removeItem(k));
+      } catch (e) { }
+      return;
+    }
+
+    // Authenticated session: fetch latest operational data from Google Sheet
     loadData(!hasCachedData);
-  }, [loadData, hasCachedData]);
+  }, [isAuthenticated, loadData, hasCachedData]);
 
   // Listen for background remote sync updates from apiService
   useEffect(() => {
@@ -312,6 +337,21 @@ export const DiamondProvider = ({ children }) => {
     return res;
   };
 
+  const returnUnworkableDiamond = async (returnPayload) => {
+    const res = await apiService.returnUnworkableDiamond(returnPayload);
+    setDiamonds((prev) => {
+      const updated = prev.map((d) =>
+        (returnPayload.diamondId ? d.id === returnPayload.diamondId : d.barcode === returnPayload.barcode)
+          ? { ...d, ...res }
+          : d
+      );
+      saveLocalCache(companies, workers, updated);
+      return updated;
+    });
+    showToast(`Diamond ${returnPayload.barcode} marked as WORKER RETURN!`, 'warning');
+    return res;
+  };
+
   const submitDiamondsToCompany = async (submissionPayload) => {
     const dispatchRecord = await apiService.submitDiamondsToCompany(submissionPayload);
     const idSet = new Set((submissionPayload.diamondIds || []).map(String));
@@ -354,24 +394,26 @@ export const DiamondProvider = ({ children }) => {
   // Helper metrics calculations
   const getKpis = () => {
     const totalCompanies = companies.length;
-    const totalDiamonds = diamonds.length;
+    const workableDiamonds = diamonds.filter((d) => d.status !== 'WORKER RETURN');
+    const totalDiamonds = workableDiamonds.length;
 
     const today = new Date().toISOString().split('T')[0];
-    const todaysReceived = diamonds.filter((d) => d.receivedDate === today).length;
+    const todaysReceived = workableDiamonds.filter((d) => d.receivedDate === today).length;
 
-    const submitted = diamonds.filter((d) => d.status === 'RETURNED').length;
-    const activeInFactory = diamonds.filter((d) => d.status !== 'RETURNED').length;
+    const submitted = workableDiamonds.filter((d) => d.status === 'RETURNED').length;
+    const activeInFactory = workableDiamonds.filter((d) => d.status !== 'RETURNED').length;
 
-    const completed = diamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
-    const inProduction = diamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
-    const pending = diamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
-    const workCompleted = diamonds.filter((d) => d.status === 'WORK COMPLETED').length;
-    const deposited = diamonds.filter((d) => d.status === 'DEPOSITED').length;
-    const verified = diamonds.filter((d) => d.status === 'VERIFIED').length;
+    const completed = workableDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
+    const inProduction = workableDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
+    const pending = workableDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
+    const workCompleted = workableDiamonds.filter((d) => d.status === 'WORK COMPLETED').length;
+    const deposited = workableDiamonds.filter((d) => d.status === 'DEPOSITED').length;
+    const verified = workableDiamonds.filter((d) => d.status === 'VERIFIED').length;
+    const workerReturn = diamonds.filter((d) => d.status === 'WORKER RETURN').length;
 
     return {
       totalCompanies,
-      totalDiamonds, // Total All-Time Inward Received
+      totalDiamonds, // Total All-Time Inward Received (excludes unworked worker returns)
       activeInFactory, // Current Active Balance In Factory
       submitted, // Submitted / Returned Back to Company
       todaysReceived,
@@ -380,7 +422,8 @@ export const DiamondProvider = ({ children }) => {
       workCompleted,
       deposited,
       verified,
-      completed
+      completed,
+      workerReturn
     };
   };
 
@@ -410,6 +453,7 @@ export const DiamondProvider = ({ children }) => {
         markWorkCompleted,
         depositDiamond,
         verifyDiamond,
+        returnUnworkableDiamond,
         dispatches,
         submitDiamondsToCompany,
         resetAllData,

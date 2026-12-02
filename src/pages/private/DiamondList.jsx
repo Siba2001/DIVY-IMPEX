@@ -5,7 +5,7 @@ import Badge from '../../components/common/Badge';
 import DiamondTimelineModal from '../../components/timeline/DiamondTimelineModal';
 import EditDiamondModal from '../../components/modals/EditDiamondModal';
 import { useDiamonds } from '../../context/DiamondContext';
-import { Gem, Search, Filter, Eye, ArrowRight, RefreshCw, CheckCircle2, Plus, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Send, Edit } from 'lucide-react';
+import { Gem, Search, Filter, Eye, ArrowRight, RefreshCw, CheckCircle2, Plus, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Send, Edit, RotateCcw } from 'lucide-react';
 
 const DiamondList = () => {
   const { diamonds, companies, workers, updateDiamond } = useDiamonds();
@@ -23,7 +23,7 @@ const DiamondList = () => {
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
   const [editingDiamond, setEditingDiamond] = useState(null);
 
-  // Section Tabs: 'factory' (On Stock Factory) vs 'returned' (Returned to Company)
+  // Section Tabs: 'factory' (On Stock Factory) vs 'returned' (Returned to Company) vs 'worker_return' (Worker Return / Unable to Work)
   const [activeTab, setActiveTab] = useState('factory');
 
   // Pagination state (default: 20 diamonds per page)
@@ -37,9 +37,10 @@ const DiamondList = () => {
     }
   }, [searchParams]);
 
-  // Overall counts for tabs (unfiltered)
-  const factoryStockCount = diamonds.filter((d) => d.status !== 'RETURNED').length;
+  // Overall counts for tabs (unfiltered) - Worker Return is excluded from On Stock Factory count
+  const factoryStockCount = diamonds.filter((d) => !['RETURNED', 'WORKER RETURN'].includes(d.status)).length;
   const returnedToCompanyCount = diamonds.filter((d) => d.status === 'RETURNED').length;
+  const workerReturnCount = diamonds.filter((d) => d.status === 'WORKER RETURN').length;
 
   // Reset to first page whenever tab, search, or filter criteria change
   useEffect(() => {
@@ -48,9 +49,10 @@ const DiamondList = () => {
 
   // Apply section separation and filters
   const filteredDiamonds = diamonds.filter((d) => {
-    // 1. Two Sections: 'factory' shows all on-stock factory diamonds, 'returned' shows ONLY returned to company
-    if (activeTab === 'factory' && d.status === 'RETURNED') return false;
+    // 1. Three Sections: 'factory', 'returned', 'worker_return'
+    if (activeTab === 'factory' && ['RETURNED', 'WORKER RETURN'].includes(d.status)) return false;
     if (activeTab === 'returned' && d.status !== 'RETURNED') return false;
+    if (activeTab === 'worker_return' && d.status !== 'WORKER RETURN') return false;
 
     if (companyFilter && d.companyId !== companyFilter) return false;
     if (statusFilter && d.status !== statusFilter) return false;
@@ -156,22 +158,32 @@ const DiamondList = () => {
 
           <div className="col-xl-2 col-lg-4 col-md-6">
             <label className="form-label small fw-semibold text-muted mb-1">Work Status</label>
-            <select className="form-select form-select-sm" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+            <select
+              className="form-select form-select-sm"
+              value={statusFilter}
+              onChange={(e) => {
+                const nextStatus = e.target.value;
+                setStatusFilter(nextStatus);
+                if (nextStatus === 'RETURNED') {
+                  setActiveTab('returned');
+                } else if (nextStatus === 'WORKER RETURN') {
+                  setActiveTab('worker_return');
+                } else if (nextStatus) {
+                  setActiveTab('factory');
+                }
+              }}
+            >
               <option value="">All Statuses</option>
-              {activeTab === 'returned' ? (
-                <option value="RETURNED">RETURNED</option>
-              ) : (
-                <>
-                  <option value="RECEIVED">RECEIVED</option>
-                  <option value="ASSIGNED">ASSIGNED</option>
-                  <option value="IN PROGRESS">IN PROGRESS</option>
-                  <option value="WORK COMPLETED">WORK COMPLETED</option>
-                  <option value="DEPOSITED">DEPOSITED</option>
-                  <option value="VERIFIED">VERIFIED</option>
-                  <option value="COMPLETED">COMPLETED</option>
-                  <option value="REWORK">REWORK</option>
-                </>
-              )}
+              <option value="RECEIVED">RECEIVED</option>
+              <option value="ASSIGNED">ASSIGNED</option>
+              <option value="IN PROGRESS">IN PROGRESS</option>
+              <option value="WORK COMPLETED">WORK COMPLETED</option>
+              <option value="DEPOSITED">DEPOSITED</option>
+              <option value="VERIFIED">VERIFIED</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="REWORK">REWORK</option>
+              <option value="RETURNED">RETURNED (Submitted to Co.)</option>
+              <option value="WORKER RETURN">WORKER RETURN (Unable to Work)</option>
             </select>
           </div>
 
@@ -232,7 +244,7 @@ const DiamondList = () => {
               }}
               onClick={() => {
                 setActiveTab('factory');
-                if (statusFilter === 'RETURNED') setStatusFilter('');
+                if (['RETURNED', 'WORKER RETURN'].includes(statusFilter)) setStatusFilter('');
               }}
             >
               <Building2 size={16} className={`me-2 ${activeTab === 'factory' ? 'text-warning' : 'text-muted'}`} />
@@ -279,6 +291,37 @@ const DiamondList = () => {
                 {returnedToCompanyCount}
               </span>
             </button>
+
+            <button
+              type="button"
+              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
+                activeTab === 'worker_return'
+                  ? 'btn-navy text-white shadow-sm'
+                  : 'btn-outline-secondary border text-secondary bg-white'
+              }`}
+              style={{
+                backgroundColor: activeTab === 'worker_return' ? '#0A192F' : '#FFFFFF',
+                borderColor: activeTab === 'worker_return' ? '#0A192F' : '#E2E8F0',
+                fontSize: '0.85rem'
+              }}
+              onClick={() => {
+                setActiveTab('worker_return');
+                if (statusFilter && statusFilter !== 'WORKER RETURN') setStatusFilter('');
+              }}
+            >
+              <RotateCcw size={15} className={`me-2 ${activeTab === 'worker_return' ? 'text-warning' : 'text-muted'}`} />
+              <span>Worker Return</span>
+              <span
+                className={`badge rounded-pill ms-2 font-mono ${
+                  activeTab === 'worker_return'
+                    ? 'bg-warning text-dark'
+                    : 'bg-light text-secondary border'
+                }`}
+                style={{ fontSize: '0.75rem', fontWeight: 700 }}
+              >
+                {workerReturnCount}
+              </span>
+            </button>
           </div>
 
           <button
@@ -295,13 +338,19 @@ const DiamondList = () => {
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-3">
           <div>
             <h6 className="font-heading fw-bold text-navy mb-0" style={{ color: '#0A192F' }}>
-              {activeTab === 'factory' ? 'Factory Active Stock Inventory' : 'Returned Diamonds Archive'} ({totalCount})
+              {activeTab === 'factory'
+                ? 'Factory Active Stock Inventory'
+                : activeTab === 'worker_return'
+                ? 'Worker Returned Diamonds (Unable to Work)'
+                : 'Returned Diamonds Archive'} ({totalCount})
             </h6>
             <small className="text-muted" style={{ fontSize: '0.8rem' }}>
               {totalCount > 0
                 ? `Showing Sr No ${startIndex + 1}–${endIndex} of ${totalCount} diamonds (Page ${safeCurrentPage} of ${totalPages})`
                 : activeTab === 'factory'
                 ? 'No active stock diamonds matching current criteria'
+                : activeTab === 'worker_return'
+                ? 'No unworkable worker-returned diamonds matching current criteria'
                 : 'No returned diamonds matching current criteria'}
             </small>
           </div>
@@ -426,7 +475,7 @@ const DiamondList = () => {
                     <td className="text-end text-nowrap">
                       <div className="d-flex justify-content-end align-items-center gap-2">
                         {/* Edit Details Action (Only for diamonds not returned to company) */}
-                        {d.status !== 'RETURNED' && (
+                        {!['RETURNED', 'WORKER RETURN'].includes(d.status) && (
                           <button
                             type="button"
                             className="btn btn-compact-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center"

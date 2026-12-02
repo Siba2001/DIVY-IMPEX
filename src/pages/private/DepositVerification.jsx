@@ -12,12 +12,12 @@ import {
   AlertTriangle,
   Scale,
   Barcode,
-  History,
+  RotateCcw,
   X
 } from 'lucide-react';
 
 const DepositVerification = () => {
-  const { diamonds, verifyDiamond, showToast } = useDiamonds();
+  const { diamonds, verifyDiamond, returnUnworkableDiamond } = useDiamonds();
   const { user } = useAuth();
   const [searchParams] = useSearchParams();
 
@@ -29,7 +29,7 @@ const DepositVerification = () => {
       if (
         found &&
         (found.assignedWorkerId || (found.assignedWorkerName && found.assignedWorkerName.toLowerCase() !== 'unassigned')) &&
-        found.status !== 'RECEIVED'
+        !['RECEIVED', 'COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(found.status)
       ) {
         return found;
       }
@@ -39,6 +39,10 @@ const DepositVerification = () => {
 
   const [actualWeight, setActualWeight] = useState('');
   const [verificationRemarks, setVerificationRemarks] = useState('');
+  const [showReturnConfirm, setShowReturnConfirm] = useState(false);
+  const [returnRemarks, setReturnRemarks] = useState('');
+  const [isReturning, setIsReturning] = useState(false);
+  const [queueStatusFilter, setQueueStatusFilter] = useState('PENDING');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
@@ -73,12 +77,13 @@ const DepositVerification = () => {
       // 3. Must NOT be RECEIVED (not yet assigned)
       if (d.status === 'RECEIVED') return false;
 
-      // 4. Must NOT be COMPLETED (already verified in QC)
-      if (d.status === 'COMPLETED') return false;
+      // 4. Must NOT be COMPLETED or WORKER RETURN (already verified/returned in QC)
+      if (d.status === 'COMPLETED' || d.status === 'WORKER RETURN') return false;
 
       const bc = String(d.barcode || '').toLowerCase();
       const rough = String(d.roughCutNo || '').toLowerCase();
-      return bc.includes(cleanQuery) || rough.includes(cleanQuery);
+      const serial = String(d.serialNo || '').toLowerCase();
+      return bc.includes(cleanQuery) || rough.includes(cleanQuery) || serial.includes(cleanQuery);
     });
   }, [diamonds, cleanQuery]);
 
@@ -87,10 +92,12 @@ const DepositVerification = () => {
     setShowSuggestions(false);
     setError('');
     setSuccessMsg('');
+    setShowReturnConfirm(false);
+    setReturnRemarks('');
 
-    if (d.status === 'COMPLETED' || d.status === 'RETURNED') {
+    if (d.status === 'COMPLETED' || d.status === 'RETURNED' || d.status === 'WORKER RETURN') {
       setScannedDiamond(null);
-      setError(`Diamond "${d.barcode}" has already been verified (Status: ${d.status}).`);
+      setError(`Diamond "${d.barcode}" has already been processed (Status: ${d.status}).`);
       return;
     }
 
@@ -104,21 +111,41 @@ const DepositVerification = () => {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
+    setShowReturnConfirm(false);
+    setReturnRemarks('');
 
     if (!inputBarcode.trim()) {
       setError('Please enter or scan a barcode number.');
       return;
     }
 
-    const matched = diamonds.find(
-      (d) => String(d.barcode || '').toLowerCase() === inputBarcode.trim().toLowerCase()
+    const q = inputBarcode.trim().toLowerCase();
+    const matches = diamonds.filter(
+      (d) => String(d.barcode || '').toLowerCase() === q
     );
 
-    if (!matched) {
+    if (matches.length === 0) {
       setScannedDiamond(null);
       setError(`No diamond record found with barcode: "${inputBarcode}"`);
       return;
     }
+
+    // Filter active assigned matches first (in case multiple stones share the same barcode)
+    const activeAssignedMatches = matches.filter((d) => {
+      const isAssigned = Boolean(
+        d.assignedWorkerId ||
+        (d.assignedWorkerName && String(d.assignedWorkerName).toLowerCase() !== 'unassigned')
+      );
+      return isAssigned && d.status !== 'RECEIVED' && d.status !== 'COMPLETED' && d.status !== 'RETURNED' && d.status !== 'WORKER RETURN';
+    });
+
+    if (activeAssignedMatches.length > 1) {
+      setShowSuggestions(true);
+      setSuccessMsg(`Multiple active diamonds found for barcode "${inputBarcode.toUpperCase()}". Please select the exact stone from the dropdown list.`);
+      return;
+    }
+
+    const matched = activeAssignedMatches.length === 1 ? activeAssignedMatches[0] : matches[0];
 
     // Business Rule Check: Only diamonds assigned to a worker can be verified in QC
     const isWorkerAssigned = Boolean(
@@ -134,9 +161,9 @@ const DepositVerification = () => {
       return;
     }
 
-    if (matched.status === 'COMPLETED' || matched.status === 'RETURNED') {
+    if (matched.status === 'COMPLETED' || matched.status === 'RETURNED' || matched.status === 'WORKER RETURN') {
       setScannedDiamond(null);
-      setError(`Diamond "${matched.barcode}" has already been verified (Status: ${matched.status}).`);
+      setError(`Diamond "${matched.barcode}" has already been processed (Status: ${matched.status}).`);
       return;
     }
 
@@ -182,13 +209,46 @@ const DepositVerification = () => {
       setInputBarcode('');
       setActualWeight('');
       setVerificationRemarks('');
+      setShowReturnConfirm(false);
+      setReturnRemarks('');
     } catch (err) {
       setError(err.message || 'Verification failed.');
     }
   };
 
-  // Pending deposit queue
+  const handleConfirmWorkerReturn = async () => {
+    if (!scannedDiamond) return;
+    setIsReturning(true);
+    setError('');
+    try {
+      const reason = (returnRemarks || verificationRemarks || '').trim() || 'Returned unworked (Worker unable to work)';
+      await returnUnworkableDiamond({
+        diamondId: scannedDiamond.id,
+        barcode: scannedDiamond.barcode,
+        returnedBy: user?.name || 'QC Supervisor',
+        remarks: reason
+      });
+
+      setSuccessMsg(
+        `Diamond ${scannedDiamond.barcode} marked as WORKER RETURN (unable to work). Excluded from production counts & weight totals.`
+      );
+      setScannedDiamond(null);
+      setInputBarcode('');
+      setActualWeight('');
+      setVerificationRemarks('');
+      setReturnRemarks('');
+      setShowReturnConfirm(false);
+    } catch (err) {
+      setError(err.message || 'Failed to mark diamond as returned.');
+    } finally {
+      setIsReturning(false);
+    }
+  };
+
+  // Pending deposit queue & Worker Returned queue
   const pendingDeposits = diamonds.filter((d) => d.status === 'DEPOSITED' || d.status === 'WORK COMPLETED');
+  const workerReturnedList = diamonds.filter((d) => d.status === 'WORKER RETURN');
+  const queueDiamonds = queueStatusFilter === 'WORKER RETURN' ? workerReturnedList : pendingDeposits;
 
   return (
     <PrivateLayout title="Diamond Deposit & QC Scale Verification">
@@ -319,10 +379,24 @@ const DepositVerification = () => {
                       >
                         <div className="d-flex align-items-center gap-2.5 me-3">
                           <div>
-                            <div className="d-flex align-items-center gap-2">
+                            <div className="d-flex align-items-center flex-wrap gap-1.5">
                               <span className="fw-bold font-heading fs-6" style={{ color: '#0A192F' }}>
                                 {d.barcode}
                               </span>
+                              {d.serialNo && (
+                                <span
+                                  className="badge font-mono rounded-pill px-2 py-0.5"
+                                  style={{
+                                    backgroundColor: '#FEF3C7',
+                                    color: '#92400E',
+                                    border: '1px solid #FDE68A',
+                                    fontSize: '0.72rem',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  Sr: #{d.serialNo}
+                                </span>
+                              )}
                               {d.roughCutNo && (
                                 <span className="badge bg-light text-secondary border font-mono fw-normal" style={{ fontSize: '0.72rem' }}>
                                   #{d.roughCutNo}
@@ -350,10 +424,24 @@ const DepositVerification = () => {
                 <div className="d-flex justify-content-between align-items-start mb-3 border-bottom pb-3">
                   <div>
                     <span className="text-uppercase text-muted small d-block">Found Diamond Spec</span>
-                    <div className="d-flex align-items-center gap-2">
+                    <div className="d-flex align-items-center flex-wrap gap-2">
                       <h4 className="font-heading fw-bold text-navy mb-0" style={{ color: '#0A192F' }}>
                         {scannedDiamond.barcode}
                       </h4>
+                      {scannedDiamond.serialNo ? (
+                        <span
+                          className="badge font-mono rounded-pill px-2.5 py-1"
+                          style={{
+                            backgroundColor: '#FEF3C7',
+                            color: '#92400E',
+                            border: '1px solid #FDE68A',
+                            fontSize: '0.75rem',
+                            fontWeight: 600
+                          }}
+                        >
+                          Sr: #{scannedDiamond.serialNo}
+                        </span>
+                      ) : null}
                       {scannedDiamond.roughCutNo ? (
                         <span
                           className="badge font-mono rounded-pill px-2.5 py-1"
@@ -501,23 +589,104 @@ const DepositVerification = () => {
                   />
                 </div>
 
-                {/* Actions */}
-                <div className="d-flex flex-column flex-sm-row gap-2 gap-sm-3">
-                  <button
-                    type="button"
-                    className="btn btn-success flex-fill py-2.5 font-heading fw-bold shadow-sm w-100 w-sm-auto"
-                    onClick={() => handleConfirmVerification(true)}
-                  >
-                    <CheckCircle2 size={18} className="me-2" /> Confirm Deposit & Mark COMPLETED
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-outline-danger flex-fill py-2.5 font-heading fw-bold w-100 w-sm-auto"
-                    onClick={() => handleConfirmVerification(false)}
-                  >
-                    <XCircle size={18} className="me-2" /> Reject & Send for REWORK
-                  </button>
+                {/* Actions (3 balanced medium-size buttons in a row) */}
+                <div className="row g-2">
+                  <div className="col-12 col-sm-4">
+                    <button
+                      type="button"
+                      className="btn btn-success w-100 py-2 px-2.5 font-heading fw-bold shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap"
+                      style={{ fontSize: '0.84rem' }}
+                      onClick={() => handleConfirmVerification(true)}
+                    >
+                      <CheckCircle2 size={16} className="me-1.5 flex-shrink-0" />
+                      <span>Confirm COMPLETED</span>
+                    </button>
+                  </div>
+                  <div className="col-12 col-sm-4">
+                    <button
+                      type="button"
+                      className="btn btn-outline-danger w-100 py-2 px-2.5 font-heading fw-bold d-inline-flex align-items-center justify-content-center text-nowrap"
+                      style={{ fontSize: '0.84rem' }}
+                      onClick={() => handleConfirmVerification(false)}
+                    >
+                      <XCircle size={16} className="me-1.5 flex-shrink-0" />
+                      <span>Send for REWORK</span>
+                    </button>
+                  </div>
+                  <div className="col-12 col-sm-4">
+                    <button
+                      type="button"
+                      className="btn w-100 py-2 px-2.5 font-heading fw-bold d-inline-flex align-items-center justify-content-center text-nowrap"
+                      style={{
+                        fontSize: '0.84rem',
+                        backgroundColor: showReturnConfirm ? '#EA580C' : '#FFF7ED',
+                        color: showReturnConfirm ? '#FFFFFF' : '#C2410C',
+                        border: '1px solid #FDBA74'
+                      }}
+                      onClick={() => {
+                        setReturnRemarks(verificationRemarks || 'Worker not capable of working on this diamond');
+                        setShowReturnConfirm((prev) => !prev);
+                      }}
+                      title="Return diamond unworked (Worker unable to work)"
+                    >
+                      <RotateCcw size={16} className="me-1.5 flex-shrink-0" />
+                      <span>Return Diamond</span>
+                    </button>
+                  </div>
                 </div>
+
+                {/* Inline Confirmation Panel for Worker Unworkable Return */}
+                {showReturnConfirm && (
+                  <div className="mt-3 p-3 rounded-3 border" style={{ backgroundColor: '#FFF7ED', borderColor: '#FDBA74' }}>
+                    <div className="d-flex align-items-center justify-content-between mb-2">
+                      <span className="fw-bold small" style={{ color: '#9A3412' }}>
+                        <RotateCcw size={15} className="me-1.5" />
+                        Confirm Return to Company (Unable to Work)
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-link text-muted p-0 text-decoration-none"
+                        onClick={() => setShowReturnConfirm(false)}
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                    <p className="small text-muted mb-2">
+                      Returning <strong>{scannedDiamond.barcode}</strong> ({scannedDiamond.weight} ct) as unworked. It will appear cleanly in Diamond List and Company profile without counting toward workable stock weight or total diamonds.
+                    </p>
+                    <div className="mb-2.5">
+                      <label className="form-label small fw-semibold mb-1" style={{ color: '#9A3412' }}>
+                        Return Reason / Remarks
+                      </label>
+                      <input
+                        type="text"
+                        className="form-control form-control-sm bg-white"
+                        placeholder="e.g. Worker unable to process / stone crack risk..."
+                        value={returnRemarks}
+                        onChange={(e) => setReturnRemarks(e.target.value)}
+                      />
+                    </div>
+                    <div className="d-flex justify-content-end gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-light border px-3"
+                        onClick={() => setShowReturnConfirm(false)}
+                        disabled={isReturning}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm fw-bold px-3 text-white"
+                        style={{ backgroundColor: '#EA580C', borderColor: '#EA580C' }}
+                        onClick={handleConfirmWorkerReturn}
+                        disabled={isReturning}
+                      >
+                        {isReturning ? 'Returning...' : 'Confirm Return Diamond'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="text-center py-5 bg-light rounded-3 border text-muted">
@@ -532,9 +701,24 @@ const DepositVerification = () => {
         {/* Pending Deposit Queue Table */}
         <div className="col-lg-5">
           <div className="card card-custom p-3 p-sm-4 shadow-sm h-100">
-            <h6 className="font-heading fw-bold text-navy mb-3" style={{ color: '#0A192F' }}>
-              Pending QC Verification Queue ({pendingDeposits.length})
-            </h6>
+            <div className="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+              <h6 className="font-heading fw-bold text-navy mb-0" style={{ color: '#0A192F' }}>
+                {queueStatusFilter === 'WORKER RETURN'
+                  ? `Returned (Unable to Work) (${workerReturnedList.length})`
+                  : `Pending QC Verification Queue (${pendingDeposits.length})`}
+              </h6>
+
+              <select
+                className="form-select form-select-sm fw-semibold"
+                style={{ width: 'auto', minWidth: '160px', fontSize: '0.8rem' }}
+                value={queueStatusFilter}
+                onChange={(e) => setQueueStatusFilter(e.target.value)}
+                title="Filter Queue Status"
+              >
+                <option value="PENDING">Pending QC ({pendingDeposits.length})</option>
+                <option value="WORKER RETURN">Worker Return ({workerReturnedList.length})</option>
+              </select>
+            </div>
 
             <div className="table-responsive rounded border">
               <table className="table table-custom table-hover align-middle mb-0">
@@ -545,25 +729,45 @@ const DepositVerification = () => {
                     <th>Rough Wt</th>
                     <th>Target Wt</th>
                     <th>Status</th>
-                    <th className="text-end">Inspect</th>
+                    <th className="text-end">{queueStatusFilter === 'WORKER RETURN' ? 'Remarks' : 'Inspect'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {pendingDeposits.length === 0 ? (
+                  {queueDiamonds.length === 0 ? (
                     <tr>
                       <td colSpan="6" className="text-center py-4 text-muted">
-                        No pending deposits in queue.
+                        {queueStatusFilter === 'WORKER RETURN'
+                          ? 'No unworkable returned diamonds recorded.'
+                          : 'No pending deposits in queue.'}
                       </td>
                     </tr>
                   ) : (
-                    pendingDeposits.map((d) => (
+                    queueDiamonds.map((d) => (
                       <tr key={d.id}>
                         <td>
                           <span className="font-heading fw-bold text-navy">{d.barcode}</span>
-                          {d.roughCutNo ? (
-                            <span className="badge bg-light text-secondary border ms-1 font-mono small" style={{ fontSize: '0.7rem' }}>
-                              #{d.roughCutNo}
-                            </span>
+                          {(d.serialNo || d.roughCutNo) ? (
+                            <div className="d-flex flex-wrap gap-1 mt-0.5">
+                              {d.serialNo && (
+                                <span
+                                  className="badge font-mono rounded-pill px-1.5 py-0.5"
+                                  style={{
+                                    backgroundColor: '#FEF3C7',
+                                    color: '#92400E',
+                                    border: '1px solid #FDE68A',
+                                    fontSize: '0.68rem',
+                                    fontWeight: 600
+                                  }}
+                                >
+                                  Sr: #{d.serialNo}
+                                </span>
+                              )}
+                              {d.roughCutNo && (
+                                <span className="badge bg-light text-secondary border font-mono small" style={{ fontSize: '0.68rem' }}>
+                                  #{d.roughCutNo}
+                                </span>
+                              )}
+                            </div>
                           ) : null}
                         </td>
                         <td className="small">{d.assignedWorkerName}</td>
@@ -573,18 +777,26 @@ const DepositVerification = () => {
                           <Badge status={d.status} />
                         </td>
                         <td className="text-end">
-                          <button
-                            className="btn btn-sm btn-gold rounded-pill px-3"
-                            onClick={() => {
-                              setInputBarcode(d.barcode);
-                              setScannedDiamond(d);
-                              setActualWeight(
-                                d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
-                              );
-                            }}
-                          >
-                            Verify
-                          </button>
+                          {d.status === 'WORKER RETURN' ? (
+                            <span className="small text-muted text-truncate d-inline-block" style={{ maxWidth: '110px' }} title={d.remarks || 'Returned unworked'}>
+                              {d.remarks || 'Returned'}
+                            </span>
+                          ) : (
+                            <button
+                              className="btn btn-sm btn-gold rounded-pill px-3"
+                              onClick={() => {
+                                setInputBarcode(d.barcode);
+                                setScannedDiamond(d);
+                                setShowReturnConfirm(false);
+                                setReturnRemarks('');
+                                setActualWeight(
+                                  d.actualWeight ? String(d.actualWeight) : (d.targetWeight ? String(d.targetWeight) : String((d.weight - 0.015).toFixed(3)))
+                                );
+                              }}
+                            >
+                              Verify
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))

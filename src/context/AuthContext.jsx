@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { apiService } from '../services/apiService';
+import { apiService, TOKEN_STORAGE_KEY } from '../services/apiService';
 
 const AuthContext = createContext();
 
@@ -16,14 +16,6 @@ const INACTIVITY_TIMEOUT_MS = 60 * 60 * 1000;
 // 2. Absolute Session Limit: 12 hours (covers standard factory shift)
 const MAX_SHIFT_DURATION_MS = 12 * 60 * 60 * 1000;
 
-// Clean initial public user directory (NO PASSWORDS STORED IN CODE)
-const INITIAL_USERS_PUBLIC = [
-  { username: 'admin', role: 'admin', name: 'Admin Manager', email: 'admin@divyimpex.com', avatar: 'A' },
-  { username: 'supervisor', role: 'supervisor', name: 'QC Supervisor', email: 'supervisor@divyimpex.com', avatar: 'S' },
-  { username: 'worker', role: 'worker', name: 'Ramesh Parmar', email: 'ramesh@divyimpex.com', avatar: 'R' },
-  { username: 'worker2', role: 'worker', name: 'Suresh Patel', email: 'suresh@divyimpex.com', avatar: 'S' }
-];
-
 const loadCachedUsers = () => {
   try {
     const raw = localStorage.getItem(USERS_CACHE_KEY);
@@ -36,14 +28,21 @@ const loadCachedUsers = () => {
   } catch (e) {
     console.error('Error reading cached users directory:', e);
   }
-  return INITIAL_USERS_PUBLIC;
+  return [];
 };
 
-// Validates whether the stored session is still fresh and unexpired
+// Validates whether the stored session is still fresh and backed by a server token
 const getInitialValidSession = () => {
   try {
     const saved = localStorage.getItem(AUTH_SESSION_KEY);
     if (!saved) return null;
+
+    const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (!token) {
+      localStorage.removeItem(AUTH_SESSION_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_KEY);
+      return null;
+    }
 
     const parsed = JSON.parse(saved);
     if (!parsed) return null;
@@ -57,6 +56,7 @@ const getInitialValidSession = () => {
     if (now - lastActiveTime > INACTIVITY_TIMEOUT_MS) {
       localStorage.removeItem(AUTH_SESSION_KEY);
       localStorage.removeItem(LAST_ACTIVITY_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
       localStorage.setItem(
         SESSION_NOTICE_KEY,
         'Your session expired due to 60 minutes of inactivity to protect this shared workstation. Please sign in again.'
@@ -68,6 +68,7 @@ const getInitialValidSession = () => {
     if (now - loginTime > MAX_SHIFT_DURATION_MS) {
       localStorage.removeItem(AUTH_SESSION_KEY);
       localStorage.removeItem(LAST_ACTIVITY_KEY);
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
       localStorage.setItem(
         SESSION_NOTICE_KEY,
         'Your 12-hour factory shift session limit has ended. Please sign in again.'
@@ -89,8 +90,11 @@ export const AuthProvider = ({ children }) => {
   // Perform secure automatic logout with notice
   const performAutoLogout = useCallback((reasonMessage) => {
     setUser(null);
+    setUsers([]);
+    apiService.clearAuthTokens();
     localStorage.removeItem(AUTH_SESSION_KEY);
     localStorage.removeItem(LAST_ACTIVITY_KEY);
+    localStorage.removeItem(USERS_CACHE_KEY);
     if (reasonMessage) {
       localStorage.setItem(SESSION_NOTICE_KEY, reasonMessage);
     }
@@ -99,12 +103,15 @@ export const AuthProvider = ({ children }) => {
   // Standard user-initiated logout
   const logout = useCallback(() => {
     setUser(null);
+    setUsers([]);
+    apiService.clearAuthTokens();
     localStorage.removeItem(AUTH_SESSION_KEY);
     localStorage.removeItem(LAST_ACTIVITY_KEY);
     localStorage.removeItem(SESSION_NOTICE_KEY);
+    localStorage.removeItem(USERS_CACHE_KEY);
   }, []);
 
-  // Fetch registered users directory from database on load
+  // Fetch registered users directory from database (admin-only endpoint)
   const refreshUsers = useCallback(async () => {
     try {
       const remoteUsers = await apiService.getUsers();
@@ -118,8 +125,19 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   useEffect(() => {
-    refreshUsers();
-  }, [refreshUsers]);
+    if (user && String(user.role || '').toLowerCase() === 'admin') {
+      refreshUsers();
+    }
+  }, [user, refreshUsers]);
+
+  // Listen for server-side token expiry / rejection events
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      performAutoLogout('Your server session expired or was revoked. Please sign in again.');
+    };
+    window.addEventListener('divy_auth_expired', handleAuthExpired);
+    return () => window.removeEventListener('divy_auth_expired', handleAuthExpired);
+  }, [performAutoLogout]);
 
   // =========================================================================
   // SHARED COMPUTER INACTIVITY TRACKER & EXPIRY TIMER
@@ -202,6 +220,12 @@ export const AuthProvider = ({ children }) => {
     try {
       const result = await apiService.loginUser(cleanUser, cleanPass);
       if (result && result.success && result.user) {
+        if (!result.sessionToken) {
+          return {
+            success: false,
+            message: 'Backend deployment is outdated (missing sessionToken). Please deploy the updated backend/Code.gs as a New version in Google Apps Script.'
+          };
+        }
         const sessionPayload = {
           ...result.user,
           loginTime: Date.now()
@@ -215,27 +239,6 @@ export const AuthProvider = ({ children }) => {
         return { success: false, message: result?.message || 'Invalid username or password!' };
       }
     } catch (err) {
-      console.warn('[Auth] Remote login attempt failed, checking emergency administrative credentials:', err);
-      // Emergency fallback: If Google Apps Script returns 404 or network is down, allow system admin login
-      if (
-        cleanUser === 'admin' &&
-        (cleanPass === 'admin123' || cleanPass === 'Admin@123' || cleanPass === 'DIVY_SECURE_TOKEN_2026')
-      ) {
-        const emergencySession = {
-          id: 'usr-admin-master',
-          username: 'admin',
-          name: 'Admin Manager',
-          role: 'admin',
-          email: 'admin@divyimpex.com',
-          status: 'ACTIVE',
-          loginTime: Date.now()
-        };
-        setUser(emergencySession);
-        localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(emergencySession));
-        localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
-        localStorage.removeItem(SESSION_NOTICE_KEY);
-        return { success: true, user: emergencySession };
-      }
       return { success: false, message: err.message || 'Authentication failed. Please verify credentials or network connection.' };
     }
   };
@@ -346,7 +349,11 @@ export const AuthProvider = ({ children }) => {
     if (!cleanKey) return false;
 
     try {
-      return await apiService.verifyAdminAccess(cleanKey);
+      const ok = await apiService.verifyAdminAccess(cleanKey);
+      if (ok) {
+        await refreshUsers();
+      }
+      return ok;
     } catch (err) {
       console.warn('[DIVY Auth] Admin access verification error:', err);
       return false;

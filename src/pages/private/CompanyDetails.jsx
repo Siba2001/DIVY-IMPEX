@@ -21,6 +21,7 @@ import {
   FileBarChart2,
   Truck,
   Scale,
+  RotateCcw,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -91,31 +92,38 @@ const CompanyDetails = () => {
   const getWeight = (d) => parseFloat(d?.weight) || 0;
   const getActualOrOrigWeight = (d) => parseFloat(d?.actualWeight || d?.weight) || 0;
 
-  // Calculate aggregates (Pieces & Carat Weights) with 100% mathematical integrity
-  const totalReceived = companyDiamonds.length;
-  const totalReceivedWeight = companyDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
+  // Calculate aggregates (Pieces & Carat Weights)
+  // Unworked returns ('WORKER RETURN') are tracked separately and excluded from total received/active counts & weights
+  const workerReturnDiamonds = companyDiamonds.filter((d) => d.status === 'WORKER RETURN');
+  const workerReturnCount = workerReturnDiamonds.length;
+  const workerReturnWeight = workerReturnDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
 
-  const submittedDiamonds = companyDiamonds.filter((d) => d.status === 'RETURNED');
+  const workableDiamonds = companyDiamonds.filter((d) => d.status !== 'WORKER RETURN');
+
+  const totalReceived = workableDiamonds.length;
+  const totalReceivedWeight = workableDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
+
+  const submittedDiamonds = workableDiamonds.filter((d) => d.status === 'RETURNED');
   const submitted = submittedDiamonds.length;
   const submittedWeight = submittedDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
 
-  const inFactoryDiamonds = companyDiamonds.filter((d) => d.status !== 'RETURNED');
+  const inFactoryDiamonds = workableDiamonds.filter((d) => d.status !== 'RETURNED');
   const inFactoryBalance = inFactoryDiamonds.length;
   const inFactoryWeight = inFactoryDiamonds.reduce((sum, d) => sum + getActualOrOrigWeight(d), 0);
 
-  const completedDiamonds = companyDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status));
+  const completedDiamonds = workableDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status));
   const completed = completedDiamonds.length;
   const completedWeight = completedDiamonds.reduce((sum, d) => sum + getActualOrOrigWeight(d), 0);
 
-  const inProductionDiamonds = companyDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status));
+  const inProductionDiamonds = workableDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status));
   const inProduction = inProductionDiamonds.length;
   const inProductionWeight = inProductionDiamonds.reduce((sum, d) => sum + getActualOrOrigWeight(d), 0);
 
-  const pendingDiamonds = companyDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status));
+  const pendingDiamonds = workableDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status));
   const pending = pendingDiamonds.length;
   const pendingWeight = pendingDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
 
-  // Group date-wise summary with 100% mathematical integrity (received = submitted + inFactory)
+  // Group date-wise summary (excluding WORKER RETURN from workable counts/weights)
   const dateWiseMap = {};
   companyDiamonds.forEach((d) => {
     const dDate = d.receivedDate || '2026-10-01';
@@ -133,11 +141,17 @@ const CompanyDetails = () => {
         submitted: 0,
         submittedWeight: 0,
         pending: 0,
-        pendingWeight: 0
+        pendingWeight: 0,
+        workerReturn: 0
       };
     }
     const origW = getWeight(d);
     const effW = getActualOrOrigWeight(d);
+
+    if (d.status === 'WORKER RETURN') {
+      dateWiseMap[dDate].workerReturn += 1;
+      return;
+    }
 
     dateWiseMap[dDate].received += 1;
     dateWiseMap[dDate].receivedWeight += origW;
@@ -228,80 +242,85 @@ const CompanyDetails = () => {
         </div>
       </div>
 
-      {/* KPI Cards (Detailed Breakdown) */}
-      <div className="row g-2 mb-3">
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="Total Received"
-            value={totalReceived}
-            unit="pcs"
-            weight={totalReceivedWeight}
-            weightLabel="Inward Wt"
-            icon={Gem}
-            colorType="diamonds"
-            subtitle="All-time Inward"
-          />
-        </div>
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="In-Factory Stock"
-            value={inFactoryBalance}
-            unit="pcs"
-            weight={inFactoryWeight}
-            weightLabel="Stock Wt"
-            icon={CheckCircle2}
-            colorType="balance"
-            subtitle="Active Balance"
-          />
-        </div>
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="Submitted to Co."
-            value={submitted}
-            unit="pcs"
-            weight={submittedWeight}
-            weightLabel="Return Wt"
-            icon={Truck}
-            colorType="submitted"
-            subtitle="Returned to Client"
-          />
-        </div>
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="In Production"
-            value={inProduction}
-            unit="pcs"
-            weight={inProductionWeight}
-            weightLabel="Active Wt"
-            icon={Activity}
-            colorType="production"
-            subtitle="Active on Sockets"
-          />
-        </div>
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="Total Pending"
-            value={pending}
-            unit="pcs"
-            weight={pendingWeight}
-            weightLabel="Pending Wt"
-            icon={Clock}
-            colorType="pending"
-            subtitle="Awaiting Work/QC"
-          />
-        </div>
-        <div className="col-6 col-md-4 col-xl-2">
-          <StatCard
-            title="Completed Ready"
-            value={completed}
-            unit="pcs"
-            weight={completedWeight}
-            weightLabel="Ready Wt"
-            icon={CheckCircle2}
-            colorType="completed"
-            subtitle="Ready for Dispatch"
-          />
-        </div>
+      {/* KPI Cards (Detailed Breakdown - Equal Size One Line) */}
+      <div className="company-kpi-grid mb-3">
+        <StatCard
+          compact
+          title="Total Received"
+          value={totalReceived}
+          unit="pcs"
+          weight={totalReceivedWeight}
+          weightLabel="Inward Wt"
+          icon={Gem}
+          colorType="diamonds"
+          subtitle="All-time Inward"
+        />
+        <StatCard
+          compact
+          title="In-Factory Stock"
+          value={inFactoryBalance}
+          unit="pcs"
+          weight={inFactoryWeight}
+          weightLabel="Stock Wt"
+          icon={CheckCircle2}
+          colorType="balance"
+          subtitle="Active Balance"
+        />
+        <StatCard
+          compact
+          title="Submitted to Co."
+          value={submitted}
+          unit="pcs"
+          weight={submittedWeight}
+          weightLabel="Return Wt"
+          icon={Truck}
+          colorType="submitted"
+          subtitle="Returned to Client"
+        />
+        <StatCard
+          compact
+          title="In Production"
+          value={inProduction}
+          unit="pcs"
+          weight={inProductionWeight}
+          weightLabel="Active Wt"
+          icon={Activity}
+          colorType="production"
+          subtitle="Active on Sockets"
+        />
+        <StatCard
+          compact
+          title="Total Pending"
+          value={pending}
+          unit="pcs"
+          weight={pendingWeight}
+          weightLabel="Pending Wt"
+          icon={Clock}
+          colorType="pending"
+          subtitle="Awaiting Work/QC"
+        />
+        <StatCard
+          compact
+          title="Completed Ready"
+          value={completed}
+          unit="pcs"
+          weight={completedWeight}
+          weightLabel="Ready Wt"
+          icon={CheckCircle2}
+          colorType="completed"
+          subtitle="Ready for Dispatch"
+        />
+        <StatCard
+          compact
+          title="Worker Return"
+          value={workerReturnCount}
+          unit="pcs"
+          weight={workerReturnWeight}
+          weightLabel="Return Wt"
+          icon={RotateCcw}
+          colorType="worker_return"
+          subtitle="Unable to Work"
+        />
       </div>
 
       {/* Date Filter & Search Section */}
@@ -349,7 +368,8 @@ const CompanyDetails = () => {
               <option value="DEPOSITED">DEPOSITED</option>
               <option value="VERIFIED">VERIFIED</option>
               <option value="COMPLETED">COMPLETED</option>
-              <option value="RETURNED">RETURNED</option>
+              <option value="RETURNED">RETURNED (Submitted to Co.)</option>
+              <option value="WORKER RETURN">WORKER RETURN (Unable to Work)</option>
               <option value="REWORK">REWORK</option>
             </select>
           </div>
@@ -407,12 +427,13 @@ const CompanyDetails = () => {
                 <th className="text-nowrap text-center">COMPLETED</th>
                 <th className="text-nowrap text-center">SUBMITTED</th>
                 <th className="text-nowrap text-center">PENDING</th>
+                <th className="text-nowrap text-center">WORKER RETURN</th>
               </tr>
             </thead>
             <tbody>
               {dateWiseSummary.length === 0 ? (
                 <tr>
-                  <td colSpan="8" className="text-muted py-3">No date summary available for selected filters.</td>
+                  <td colSpan="9" className="text-muted py-3">No date summary available for selected filters.</td>
                 </tr>
               ) : (
                 dateWiseSummary.map((row) => (
@@ -425,6 +446,7 @@ const CompanyDetails = () => {
                     <td className="text-center"><span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#DCFCE7', color: '#15803D', border: '1px solid #86EFAC' }}>{row.completed}</span></td>
                     <td className="text-center"><span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#F5F3FF', color: '#7C3AED', border: '1px solid #DDD6FE' }}>{row.submitted}</span></td>
                     <td className="text-center"><span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#F1F5F9', color: '#475569', border: '1px solid #CBD5E1' }}>{row.pending}</span></td>
+                    <td className="text-center"><span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#FFF7ED', color: '#C2410C', border: '1px solid #FED7AA' }}>{row.workerReturn}</span></td>
                   </tr>
                 ))
               )}
@@ -475,6 +497,20 @@ const CompanyDetails = () => {
                     </td>
                     <td>
                       <span className="font-heading fw-bold text-navy" style={{ color: '#0A192F' }}>{d.barcode}</span>
+                      {(d.serialNo || d.roughCutNo) && (
+                        <div className="d-flex flex-wrap gap-1 mt-0.5">
+                          {d.serialNo && (
+                            <span className="badge font-mono rounded-pill px-1.5 py-0" style={{ backgroundColor: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A', fontSize: '0.68rem', fontWeight: 600 }}>
+                              Sr: #{d.serialNo}
+                            </span>
+                          )}
+                          {d.roughCutNo && (
+                            <span className="badge font-mono rounded-pill px-1.5 py-0" style={{ backgroundColor: '#F1F5F9', color: '#334155', border: '1px solid #CBD5E1', fontSize: '0.68rem', fontWeight: 600 }}>
+                              Rough: #{d.roughCutNo}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="small">{d.shape || d.size || '-'}</td>
                     <td className="fw-semibold font-mono">{d.weight} ct</td>

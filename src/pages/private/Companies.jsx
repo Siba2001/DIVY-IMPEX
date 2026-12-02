@@ -25,6 +25,7 @@ const Companies = () => {
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
+  const [returnFilter, setReturnFilter] = useState('ALL'); // 'ALL' | 'HAS_WORKER_RETURN'
   const [viewMode, setViewMode] = useState('auto'); // 'auto' | 'table' | 'cards'
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCompany, setEditingCompany] = useState(null);
@@ -200,26 +201,43 @@ const Companies = () => {
     }
   };
 
-  const filteredCompanies = companies.filter(
-    (c) =>
+  const filteredCompanies = companies.filter((c) => {
+    const matchSearch =
       String(c.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       String(c.code || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      String(c.contactPerson || '').toLowerCase().includes(searchTerm.toLowerCase())
-  );
+      String(c.contactPerson || '').toLowerCase().includes(searchTerm.toLowerCase());
+    if (!matchSearch) return false;
+    if (returnFilter === 'HAS_WORKER_RETURN') {
+      return diamonds.some((d) => d.companyId === c.id && d.status === 'WORKER RETURN');
+    }
+    return true;
+  });
 
   return (
     <PrivateLayout title="Diamond Client Companies">
       {/* Responsive Header Bar */}
       <div className="d-flex flex-column flex-sm-row justify-content-between align-items-stretch align-items-sm-center gap-3 mb-4">
-        <div className="position-relative flex-grow-1" style={{ maxWidth: '420px' }}>
-          <Search size={16} className="position-absolute top-50 start-0 translate-middle-y ms-3 text-muted" />
-          <input
-            type="text"
-            className="form-control ps-5"
-            placeholder="Search company name, code, contact..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-          />
+        <div className="d-flex flex-wrap align-items-center gap-2 flex-grow-1">
+          <div className="position-relative flex-grow-1" style={{ maxWidth: '340px' }}>
+            <Search size={16} className="position-absolute top-50 start-0 translate-middle-y ms-3 text-muted" />
+            <input
+              type="text"
+              className="form-control ps-5"
+              placeholder="Search company name, code, contact..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+            />
+          </div>
+          <select
+            className="form-select"
+            style={{ width: 'auto', minWidth: '175px' }}
+            value={returnFilter}
+            onChange={(e) => setReturnFilter(e.target.value)}
+            title="Filter companies"
+          >
+            <option value="ALL">All Companies</option>
+            <option value="HAS_WORKER_RETURN">With Worker Returns</option>
+          </select>
         </div>
 
         <div className="d-flex align-items-center gap-2 flex-wrap flex-sm-nowrap">
@@ -280,10 +298,14 @@ const Companies = () => {
           <div className={`${viewMode === 'table' ? 'd-none' : viewMode === 'cards' ? 'd-block' : 'd-block d-md-none'} mb-4`}>
             <div className="row g-3">
               {filteredCompanies.map((c) => {
-                const compDiamonds = diamonds.filter((d) => d.companyId === c.id);
+                const allCompDiamonds = diamonds.filter((d) => d.companyId === c.id);
+                const compDiamonds = allCompDiamonds.filter((d) => d.status !== 'WORKER RETURN');
+                const workerReturnDiamonds = allCompDiamonds.filter((d) => d.status === 'WORKER RETURN');
                 const totalReceived = compDiamonds.length;
                 const completed = compDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
                 const pending = compDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
+                const workerReturnCount = workerReturnDiamonds.length;
+                const workerReturnWeight = workerReturnDiamonds.reduce((s, d) => s + (parseFloat(d.weight) || 0), 0);
 
                 return (
                   <div key={c.id} className="col-12 col-sm-6">
@@ -351,6 +373,10 @@ const Companies = () => {
                           <div className="text-muted" style={{ fontSize: '0.65rem', textTransform: 'uppercase', fontWeight: 600 }}>Completed</div>
                           <div className="fw-bold text-success" style={{ fontSize: '0.95rem' }}>{completed}</div>
                         </div>
+                        <div className="text-center flex-grow-1 p-1 rounded" style={{ backgroundColor: '#FFF7ED' }}>
+                          <div className="text-muted" style={{ fontSize: '0.65rem', textTransform: 'uppercase', fontWeight: 600 }}>Return</div>
+                          <div className="fw-bold" style={{ fontSize: '0.95rem', color: '#C2410C' }} title={`${workerReturnWeight.toFixed(3)} ct`}>{workerReturnCount}</div>
+                        </div>
                       </div>
 
                       {/* Actions Footer */}
@@ -397,16 +423,21 @@ const Companies = () => {
                       <th className="text-nowrap text-center">Received</th>
                       <th className="text-nowrap text-center">Pending</th>
                       <th className="text-nowrap text-center">Completed</th>
+                      <th className="text-nowrap text-center">Return</th>
                       <th className="text-nowrap text-center">Status</th>
                       <th className="text-nowrap text-end">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredCompanies.map((c) => {
-                      const compDiamonds = diamonds.filter((d) => d.companyId === c.id);
+                      const allCompDiamonds = diamonds.filter((d) => d.companyId === c.id);
+                      const compDiamonds = allCompDiamonds.filter((d) => d.status !== 'WORKER RETURN');
+                      const workerReturnDiamonds = allCompDiamonds.filter((d) => d.status === 'WORKER RETURN');
                       const totalReceived = compDiamonds.length;
                       const completed = compDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
                       const pending = compDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
+                      const workerReturnCount = workerReturnDiamonds.length;
+                      const workerReturnWeight = workerReturnDiamonds.reduce((s, d) => s + (parseFloat(d.weight) || 0), 0);
 
                       return (
                         <tr
@@ -452,6 +483,15 @@ const Companies = () => {
                           <td className="text-center">
                             <span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#DCFCE7', color: '#15803D', border: '1px solid #86EFAC' }}>
                               {completed}
+                            </span>
+                          </td>
+                          <td className="text-center">
+                            <span
+                              className="badge px-2.5 py-1.5 fw-bold"
+                              style={{ backgroundColor: '#FFF7ED', color: '#C2410C', border: '1px solid #FED7AA' }}
+                              title={`${workerReturnCount} unworked returns (${workerReturnWeight.toFixed(3)} ct)`}
+                            >
+                              {workerReturnCount}
                             </span>
                           </td>
                           <td className="text-center">

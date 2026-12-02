@@ -59,6 +59,7 @@ const WorkerAssignment = () => {
 
   // 1. Unassigned or Rework diamonds (available for assignment)
   const assignableDiamonds = diamonds.filter((d) => {
+    if (['COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(d.status)) return false;
     if (selectedCompanyId && d.companyId !== selectedCompanyId) return false;
     if (statusFilter === 'RECEIVED' && d.status !== 'RECEIVED') return false;
     if (statusFilter === 'REWORK' && d.status !== 'REWORK') return false;

@@ -10,6 +10,7 @@ import {
   Eye,
   Gem,
   Truck,
+  RotateCcw,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
@@ -42,6 +43,9 @@ const Stock = () => {
   const returnedCount = diamonds.filter((d) => d.status === 'RETURNED').length;
   const pendingCount = diamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'IN PROGRESS', 'REWORK'].includes(d.status)).length;
   const reworkCount = diamonds.filter((d) => d.status === 'REWORK').length;
+  const workerReturnDiamonds = diamonds.filter((d) => d.status === 'WORKER RETURN');
+  const workerReturnCount = workerReturnDiamonds.length;
+  const workerReturnWeight = workerReturnDiamonds.reduce((sum, d) => sum + (parseFloat(d.weight) || 0), 0);
 
   const filteredDiamonds = useMemo(() => {
     return diamonds.filter((d) => {
@@ -52,6 +56,7 @@ const Stock = () => {
         const q = searchTerm.toLowerCase();
         return (
           String(d.barcode || '').toLowerCase().includes(q) ||
+          (d.serialNo && String(d.serialNo).toLowerCase().includes(q)) ||
           (d.roughCutNo && String(d.roughCutNo).toLowerCase().includes(q)) ||
           (d.perotick && String(d.perotick).toLowerCase().includes(q)) ||
           ((d.color || d.diamondColor) && String(d.color || d.diamondColor).toLowerCase().includes(q)) ||
@@ -89,38 +94,19 @@ const Stock = () => {
 
   return (
     <PrivateLayout title="Stock & Vault Inventory Overview">
-      {/* 9 Stage KPI Cards */}
-      <div className="row g-3 mb-4">
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Received" value={receivedCount} icon={Gem} colorType="received" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Assigned" value={assignedCount} icon={Layers} colorType="total" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="In Progress" value={inProgressCount} icon={Layers} colorType="production" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Work Completed" value={workCompletedCount} icon={Layers} colorType="completed" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Deposited in QC" value={depositedCount} icon={Layers} colorType="deposited" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Verified" value={verifiedCount} icon={Layers} colorType="verified" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Completed Ready" value={completedCount} icon={Layers} colorType="completed" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Submitted to Co." value={returnedCount} icon={Truck} colorType="submitted" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Pending Vault" value={pendingCount} icon={Layers} colorType="pending" />
-        </div>
-        <div className="col-lg-3 col-md-4 col-6">
-          <StatCard title="Flagged Rework" value={reworkCount} icon={Layers} colorType="pending" />
-        </div>
+      {/* Compact Stage KPI Cards */}
+      <div className="stock-kpi-grid mb-4">
+        <StatCard compact title="Received" value={receivedCount} icon={Gem} colorType="received" />
+        <StatCard compact title="Assigned" value={assignedCount} icon={Layers} colorType="total" />
+        <StatCard compact title="In Progress" value={inProgressCount} icon={Layers} colorType="production" />
+        <StatCard compact title="Work Completed" value={workCompletedCount} icon={Layers} colorType="completed" />
+        <StatCard compact title="Deposited in QC" value={depositedCount} icon={Layers} colorType="deposited" />
+        <StatCard compact title="Verified" value={verifiedCount} icon={Layers} colorType="verified" />
+        <StatCard compact title="Completed Ready" value={completedCount} icon={Layers} colorType="completed" />
+        <StatCard compact title="Submitted to Co." value={returnedCount} icon={Truck} colorType="submitted" />
+        <StatCard compact title="Pending Vault" value={pendingCount} icon={Layers} colorType="pending" />
+        <StatCard compact title="Flagged Rework" value={reworkCount} icon={Layers} colorType="pending" />
+        <StatCard compact title="Worker Return" value={workerReturnCount} unit={`${workerReturnWeight.toFixed(3)} ct`} icon={RotateCcw} colorType="worker_return" />
       </div>
 
       {/* Filters Toolbar */}
@@ -181,6 +167,7 @@ const Stock = () => {
               <option value="VERIFIED">VERIFIED</option>
               <option value="COMPLETED">COMPLETED (Ready to Submit)</option>
               <option value="RETURNED">RETURNED / SUBMITTED TO CO.</option>
+              <option value="WORKER RETURN">WORKER RETURN (Unable to Work)</option>
               <option value="REWORK">REWORK</option>
             </select>
           </div>
@@ -247,8 +234,22 @@ const Stock = () => {
                     </td>
                     <td>
                       <span className="font-heading fw-bold text-navy">{d.barcode}</span>
-                      {(d.roughCutNo || d.perotick || d.color || d.diamondColor) ? (
+                      {(d.serialNo || d.roughCutNo || d.perotick || d.color || d.diamondColor) ? (
                         <div className="mt-0.5 d-flex flex-wrap gap-1">
+                          {d.serialNo && (
+                            <span
+                              className="badge font-mono rounded-pill px-2 py-0.5"
+                              style={{
+                                backgroundColor: '#FEF3C7',
+                                color: '#92400E',
+                                border: '1px solid #FDE68A',
+                                fontSize: '0.7rem',
+                                fontWeight: 600
+                              }}
+                            >
+                              Sr: #{d.serialNo}
+                            </span>
+                          )}
                           {d.roughCutNo && (
                             <span
                               className="badge font-mono rounded-pill px-2 py-0.5"

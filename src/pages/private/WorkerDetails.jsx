@@ -57,7 +57,7 @@ const WorkerDetails = () => {
     return diamonds.filter((d) => d.assignedWorkerId === worker.id);
   }, [diamonds, worker.id]);
 
-  const totalAssigned = workerDiamonds.length;
+  const totalAssigned = workerDiamonds.filter((d) => d.status !== 'WORKER RETURN').length;
   const inProgress = workerDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
   const completed = workerDiamonds.filter((d) => ['COMPLETED', 'VERIFIED', 'DEPOSITED'].includes(d.status)).length;
   const pending = workerDiamonds.filter((d) => ['ASSIGNED', 'REWORK'].includes(d.status)).length;
@@ -199,7 +199,8 @@ const WorkerDetails = () => {
               <option value="DEPOSITED">DEPOSITED</option>
               <option value="VERIFIED">VERIFIED</option>
               <option value="COMPLETED">COMPLETED</option>
-              <option value="RETURNED">RETURNED</option>
+              <option value="RETURNED">RETURNED (Submitted to Co.)</option>
+              <option value="WORKER RETURN">WORKER RETURN (Unable to Work)</option>
               <option value="REWORK">REWORK</option>
             </select>
 

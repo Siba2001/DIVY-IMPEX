@@ -20,16 +20,60 @@ export const STORAGE_KEYS = {
 };
 
 const RAW_SCRIPT_URL = (import.meta.env.VITE_GOOGLE_SCRIPT_URL || '').trim();
-const DEFAULT_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxK3giDdjOqGwSJAm5M28l8SlgGwENHKbU0PDfka0ZMdEVDoJJ2LyKp2Oa3aDeU6pcz-A/exec';
-
 const SCRIPT_URL = (!RAW_SCRIPT_URL || RAW_SCRIPT_URL.includes('YOUR_DEPLOYMENT_ID'))
-  ? DEFAULT_SCRIPT_URL
+  ? ''
   : RAW_SCRIPT_URL;
 
 const RAW_SECRET = (import.meta.env.VITE_API_SECRET || '').trim();
 const API_SECRET = (!RAW_SECRET || RAW_SECRET.includes('YOUR_CUSTOM_SECRET_KEY'))
-  ? 'DIVY_SECURE_TOKEN_2026'
+  ? ''
   : RAW_SECRET;
+
+export const TOKEN_STORAGE_KEY = 'divy_auth_token';
+export const PORTAL_TOKEN_KEY = 'divy_admin_portal_token';
+
+const READ_ONLY_ACTIONS = new Set([
+  'getInitialData',
+  'getCompanies',
+  'getWorkers',
+  'getDiamonds',
+  'getHistory',
+  'getUsers',
+]);
+
+const ADMIN_PORTAL_ACTIONS = new Set([
+  'getUsers',
+  'createUser',
+  'changeUserPassword',
+  'changeUserId',
+  'deleteUser',
+]);
+
+const UNAUTHENTICATED_ACTIONS = new Set([
+  'login',
+  'loginUser',
+  'verifyAdminAccess',
+]);
+
+export const getSessionToken = (action = '') => {
+  try {
+    if (ADMIN_PORTAL_ACTIONS.has(action)) {
+      return sessionStorage.getItem(PORTAL_TOKEN_KEY) || localStorage.getItem(TOKEN_STORAGE_KEY) || '';
+    }
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || sessionStorage.getItem(PORTAL_TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const clearAuthTokens = () => {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    sessionStorage.removeItem(PORTAL_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+};
 
 // Production: always use Google Sheets cloud sync
 const currentSyncMode = 'cloud';
@@ -41,15 +85,31 @@ const isRemoteApiEnabled = () => {
 // In-flight mutation cache to absorb rapid multiple clicks/submissions
 const activeMutations = new Map();
 
-let currentWorkingScriptUrl = SCRIPT_URL;
-
-// Helper: Call Google Apps Script Web App Endpoint with automatic failover
+// Helper: Call Google Apps Script Web App Endpoint
 const callGas = async (action, data = null, method = 'POST') => {
+  if (!isRemoteApiEnabled()) {
+    throw new Error('Google Apps Script URL is not configured (VITE_GOOGLE_SCRIPT_URL).');
+  }
+
+  const sessionToken = UNAUTHENTICATED_ACTIONS.has(action) ? '' : getSessionToken(action);
+
+  const handleBackendFailure = (errorMessage) => {
+    const msg = errorMessage || 'Google Script request failed';
+    if (!UNAUTHENTICATED_ACTIONS.has(action) && /^Unauthorized\b/i.test(msg)) {
+      clearAuthTokens();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('divy_auth_expired', { detail: msg }));
+      }
+    }
+    throw new Error(msg);
+  };
+
   const executeEndpoint = async (endpointUrl) => {
     if (method === 'GET') {
       const url = new URL(endpointUrl);
       url.searchParams.set('action', action);
       if (API_SECRET) url.searchParams.set('key', API_SECRET);
+      if (sessionToken) url.searchParams.set('token', sessionToken);
       if (data && typeof data === 'object') {
         Object.entries(data).forEach(([k, v]) => {
           if (v !== undefined && v !== null) {
@@ -74,11 +134,14 @@ const callGas = async (action, data = null, method = 'POST') => {
         throw new Error(`Invalid response format from database: ${text.slice(0, 100)}`);
       }
 
-      if (!json.success) throw new Error(json.error || 'Failed to fetch from Google Script');
+      if (!json.success) handleBackendFailure(json.error);
       return json.data;
     } else {
-      // POST Mutation
-      const payload = { action, key: API_SECRET, data };
+      // POST Request (Mutations & Authenticated Reads)
+      const payload = { action, data };
+      if (API_SECRET) payload.key = API_SECRET;
+      if (sessionToken) payload.sessionToken = sessionToken;
+
       const res = await fetch(endpointUrl, {
         method: 'POST',
         redirect: 'follow',
@@ -100,31 +163,13 @@ const callGas = async (action, data = null, method = 'POST') => {
         throw new Error(`Database response parse error: ${text.slice(0, 100)}`);
       }
 
-      if (!json.success) throw new Error(json.error || 'Google Script request failed');
+      if (!json.success) handleBackendFailure(json.error);
       return json.data;
     }
   };
 
-  const tryCallWithFailover = async () => {
-    try {
-      return await executeEndpoint(currentWorkingScriptUrl);
-    } catch (primaryErr) {
-      if (currentWorkingScriptUrl !== DEFAULT_SCRIPT_URL) {
-        console.warn(`[DIVY API] Primary endpoint ${currentWorkingScriptUrl} failed (${primaryErr.message}). Retrying with default production endpoint...`);
-        try {
-          const fallbackResult = await executeEndpoint(DEFAULT_SCRIPT_URL);
-          currentWorkingScriptUrl = DEFAULT_SCRIPT_URL;
-          return fallbackResult;
-        } catch (fallbackErr) {
-          throw new Error(`Database connection failed: ${fallbackErr.message || primaryErr.message}`);
-        }
-      }
-      throw primaryErr;
-    }
-  };
-
-  if (method === 'GET') {
-    return await tryCallWithFailover();
+  if (method === 'GET' || READ_ONLY_ACTIONS.has(action)) {
+    return await executeEndpoint(SCRIPT_URL);
   } else {
     // Deduplication key for mutations
     const mutationKey = `${action}:${JSON.stringify(data || {})}`;
@@ -132,7 +177,7 @@ const callGas = async (action, data = null, method = 'POST') => {
       return activeMutations.get(mutationKey);
     }
 
-    const postPromise = tryCallWithFailover();
+    const postPromise = executeEndpoint(SCRIPT_URL);
     activeMutations.set(mutationKey, postPromise);
     postPromise.finally(() => {
       setTimeout(() => {
@@ -316,7 +361,7 @@ export const apiService = {
     // If forceRefresh, await remote call
     if (forceRefresh || !hasLocal) {
       try {
-        const remoteData = await callGas('getInitialData', null, 'GET');
+        const remoteData = await callGas('getInitialData', null, 'POST');
         if (remoteData) {
           if (Array.isArray(remoteData.diamonds)) {
             const clean = remoteData.diamonds.map(normalizeDiamond);
@@ -338,7 +383,7 @@ export const apiService = {
     }
 
     // Return instant local data in 0ms, revalidate in background silently!
-    callGas('getInitialData', null, 'GET')
+    callGas('getInitialData', null, 'POST')
       .then((remoteData) => {
         if (remoteData) {
           if (Array.isArray(remoteData.diamonds)) {
@@ -986,6 +1031,54 @@ export const apiService = {
     return diamond;
   },
 
+  returnUnworkableDiamond: async ({ diamondId, barcode, returnedBy, remarks }) => {
+    const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
+    const histories = getItem(STORAGE_KEYS.HISTORIES);
+
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => String(d.barcode || '').toUpperCase() === String(barcode || '').toUpperCase());
+    if (!diamond) throw new Error('Diamond not found');
+
+    const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
+    const effectiveRemarks = (remarks || '').trim() || 'Returned unworked (Worker unable to work)';
+
+    diamond.actualWeight = null;
+    diamond.verifiedDate = isoDate;
+    diamond.verifiedBy = returnedBy || 'QC Supervisor';
+    diamond.status = 'WORKER RETURN';
+    diamond.remarks = effectiveRemarks;
+
+    setItem(STORAGE_KEYS.DIAMONDS, diamonds);
+
+    histories.unshift({
+      id: `hist-${Date.now()}-wret`,
+      diamondId: diamond.id,
+      barcode: diamond.barcode,
+      action: 'Returned (Unable to Work)',
+      performedBy: returnedBy || 'QC Supervisor',
+      date: dateStr,
+      time: timeStr,
+      remarks: effectiveRemarks
+    });
+
+    setItem(STORAGE_KEYS.HISTORIES, histories);
+
+    if (cachedInitialData) {
+      cachedInitialData.diamonds = diamonds;
+      cachedInitialData.histories = histories;
+    }
+
+    fireGasBackground('returnUnworkableDiamond', {
+      diamondId: diamond.id,
+      barcode: diamond.barcode,
+      returnedBy: returnedBy || 'QC Supervisor',
+      remarks: effectiveRemarks
+    });
+
+    return diamond;
+  },
+
   generateSynthesizedHistory: (diamond) => {
     if (!diamond) return [];
     const events = [];
@@ -1081,6 +1174,19 @@ export const apiService = {
       });
     }
 
+    if (diamond.status === 'WORKER RETURN') {
+      events.push({
+        id: `synth-wret-${diamond.id || diamond.barcode}`,
+        diamondId: diamond.id || '',
+        barcode: diamond.barcode,
+        action: 'Returned (Unable to Work)',
+        performedBy: diamond.verifiedBy || 'QC Supervisor',
+        date: diamond.verifiedDate || diamond.receivedDate,
+        time: '06:00 PM',
+        remarks: diamond.remarks || 'Returned unworked (Worker unable to work)'
+      });
+    }
+
     return events;
   },
 
@@ -1146,7 +1252,7 @@ export const apiService = {
 
     // 3. Quick bounded remote fetch (never hangs: 4.5 second hard timeout)
     try {
-      const remoteData = await callGas('getHistory', { diamondIdOrBarcode }, 'GET');
+      const remoteData = await callGas('getHistory', { diamondIdOrBarcode }, 'POST');
       if (Array.isArray(remoteData) && remoteData.length > 0) {
         const sanitizeHistoryItem = (h) => {
           if (!h) return h;
@@ -1228,6 +1334,9 @@ export const apiService = {
       snapshots.push({
         id: d.id,
         barcode: d.barcode,
+        serialNo: d.serialNo || '',
+        roughCutNo: d.roughCutNo || '',
+        shape: d.shape || d.size || '-',
         size: d.size,
         weight: origW,
         actualWeight: actW,
@@ -1281,11 +1390,22 @@ export const apiService = {
     return newDispatch;
   },
 
-  // ==================== USER MANAGEMENT & AUTH (BACKEND + SHA-256) ====================
+  // ==================== USER MANAGEMENT & AUTH ====================
+  clearAuthTokens: () => {
+    clearAuthTokens();
+  },
+
   loginUser: async (username, password) => {
     if (isRemoteApiEnabled()) {
       try {
         const res = await callGas('loginUser', { username, password }, 'POST');
+        if (res && res.success && res.sessionToken) {
+          try {
+            localStorage.setItem(TOKEN_STORAGE_KEY, res.sessionToken);
+          } catch {
+            // Ignore storage errors
+          }
+        }
         return res;
       } catch (err) {
         throw new Error(err.message || 'Login failed');
@@ -1297,7 +1417,7 @@ export const apiService = {
   getUsers: async () => {
     if (isRemoteApiEnabled()) {
       try {
-        const users = await callGas('getUsers', null, 'GET');
+        const users = await callGas('getUsers', null, 'POST');
         return Array.isArray(users) ? users : [];
       } catch (err) {
         console.warn('[DIVY Auth] Failed to fetch users from database:', err);
@@ -1338,15 +1458,16 @@ export const apiService = {
     if (isRemoteApiEnabled()) {
       try {
         const res = await callGas('verifyAdminAccess', { key }, 'POST');
+        if (res && res.success && res.sessionToken) {
+          try {
+            sessionStorage.setItem(PORTAL_TOKEN_KEY, res.sessionToken);
+          } catch {
+            // Ignore storage errors
+          }
+        }
         return Boolean(res && res.success);
       } catch {
-        // Fallback: check if the key logs into the admin account directly via backend
-        try {
-          const loginRes = await callGas('loginUser', { username: 'admin', password: key }, 'POST');
-          return Boolean(loginRes && loginRes.success);
-        } catch {
-          return false;
-        }
+        return false;
       }
     }
     return false;

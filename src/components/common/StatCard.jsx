@@ -11,6 +11,7 @@ const colorMap = {
   verified:   { iconBg: '#CCFBF1', iconColor: '#0F766E', badgeBg: '#CCFBF1', badgeColor: '#0F766E', curve: '#14B8A6' },
   submitted:  { iconBg: '#F5F3FF', iconColor: '#7C3AED', badgeBg: '#F5F3FF', badgeColor: '#7C3AED', curve: '#8B5CF6' },
   balance:    { iconBg: '#ECFDF5', iconColor: '#059669', badgeBg: '#ECFDF5', badgeColor: '#059669', curve: '#10B981' },
+  worker_return: { iconBg: '#FFF7ED', iconColor: '#EA580C', badgeBg: '#FFF7ED', badgeColor: '#EA580C', curve: '#F97316' },
 };
 
 /* Decorative mini sparkline SVG — purely aesthetic */
@@ -40,7 +41,8 @@ const StatCard = ({
   weight,
   weightLabel = 'Weight',
   unit,
-  badgeValue
+  badgeValue,
+  compact = false
 }) => {
   const colors = colorMap[colorType] || colorMap.total;
 
@@ -50,13 +52,14 @@ const StatCard = ({
     <div
       style={{
         background: '#ffffff',
-        borderRadius: '16px',
-        padding: '16px 18px 14px',
+        borderRadius: compact ? '12px' : '16px',
+        padding: compact ? '11px 12px 10px' : '16px 18px 14px',
         boxShadow: '0 1px 3px rgba(0,0,0,0.05), 0 4px 18px rgba(0,0,0,0.06)',
         height: '100%',
+        minWidth: 0,
         display: 'flex',
         flexDirection: 'column',
-        gap: '8px',
+        gap: compact ? '5px' : '8px',
         position: 'relative',
         overflow: 'hidden',
         transition: 'transform 0.18s ease, box-shadow 0.18s ease',
@@ -72,13 +75,13 @@ const StatCard = ({
       }}
     >
       {/* Row 1: Icon + Title + Badge */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '6px' : '9px', minWidth: 0 }}>
         {Icon && (
           <div
             style={{
-              width: '34px',
-              height: '34px',
-              borderRadius: '10px',
+              width: compact ? '28px' : '34px',
+              height: compact ? '28px' : '34px',
+              borderRadius: compact ? '8px' : '10px',
               backgroundColor: colors.iconBg,
               display: 'flex',
               alignItems: 'center',
@@ -86,20 +89,21 @@ const StatCard = ({
               flexShrink: 0,
             }}
           >
-            <Icon size={16} style={{ color: colors.iconColor }} />
+            <Icon size={compact ? 14 : 16} style={{ color: colors.iconColor }} />
           </div>
         )}
 
         <span
           style={{
-            fontSize: '0.62rem',
+            fontSize: compact ? '0.57rem' : '0.62rem',
             fontWeight: 700,
-            letterSpacing: '0.07em',
+            letterSpacing: compact ? '0.04em' : '0.07em',
             textTransform: 'uppercase',
             color: '#64748B',
             flex: 1,
+            minWidth: 0,
             fontFamily: 'Inter, sans-serif',
-            lineHeight: 1.3,
+            lineHeight: 1.25,
           }}
         >
           {title}
@@ -108,12 +112,12 @@ const StatCard = ({
         {/* Value badge — top right */}
         <span
           style={{
-            fontSize: '0.7rem',
+            fontSize: compact ? '0.64rem' : '0.7rem',
             fontWeight: 700,
             color: colors.badgeColor,
             backgroundColor: colors.badgeBg,
             borderRadius: '20px',
-            padding: '2px 9px',
+            padding: compact ? '1px 7px' : '2px 9px',
             flexShrink: 0,
             fontFamily: 'Inter, monospace',
             letterSpacing: '0.01em',
@@ -124,10 +128,10 @@ const StatCard = ({
       </div>
 
       {/* Row 2: Large value */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '5px' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', flexWrap: 'wrap' }}>
         <div
           style={{
-            fontSize: '2.1rem',
+            fontSize: compact ? '1.55rem' : '2.1rem',
             fontWeight: 800,
             color: '#0F172A',
             lineHeight: 1,
@@ -138,7 +142,7 @@ const StatCard = ({
           {value}
         </div>
         {unit && (
-          <span style={{ fontSize: '0.78rem', fontWeight: 600, color: '#64748B', textTransform: 'uppercase' }}>
+          <span style={{ fontSize: compact ? '0.68rem' : '0.78rem', fontWeight: 600, color: '#64748B', textTransform: 'uppercase' }}>
             {unit}
           </span>
         )}
@@ -150,20 +154,24 @@ const StatCard = ({
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: '5px',
-            padding: '3px 8px',
-            borderRadius: '8px',
+            gap: compact ? '4px' : '5px',
+            padding: compact ? '2px 6px' : '3px 8px',
+            borderRadius: '7px',
             backgroundColor: colors.iconBg,
             color: colors.iconColor,
-            fontSize: '0.75rem',
+            fontSize: compact ? '0.67rem' : '0.75rem',
             fontWeight: 700,
             fontFamily: 'JetBrains Mono, monospace',
             width: 'fit-content',
+            maxWidth: '100%',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
             border: `1px solid ${colors.badgeColor}25`
           }}
           title={`${weightLabel}: ${typeof weight === 'number' ? weight.toFixed(3) : weight} ct`}
         >
-          <span style={{ fontSize: '0.67rem', opacity: 0.85, fontWeight: 600, fontFamily: 'Inter, sans-serif' }}>
+          <span style={{ fontSize: compact ? '0.61rem' : '0.67rem', opacity: 0.85, fontWeight: 600, fontFamily: 'Inter, sans-serif' }}>
             {weightLabel}:
           </span>
           <span>{typeof weight === 'number' ? weight.toFixed(3) : weight} ct</span>
@@ -174,7 +182,7 @@ const StatCard = ({
       {subtitle && (
         <div
           style={{
-            fontSize: '0.69rem',
+            fontSize: compact ? '0.63rem' : '0.69rem',
             color: '#94A3B8',
             fontWeight: 500,
             fontFamily: 'Inter, sans-serif',
