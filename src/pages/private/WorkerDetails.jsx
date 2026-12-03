@@ -16,11 +16,52 @@ import {
   Eye,
   Trash2,
   Search,
+  Calendar,
+  PackageCheck,
+  Inbox,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   ChevronsRight
 } from 'lucide-react';
+
+const COMPLETED_STATUSES = ['COMPLETED', 'VERIFIED', 'DEPOSITED', 'RETURNED'];
+const IN_PROGRESS_STATUSES = ['IN PROGRESS', 'WORK COMPLETED'];
+const PENDING_STATUSES = ['ASSIGNED', 'REWORK'];
+
+const normalizeDateStr = (val) => {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const day = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  return '';
+};
+
+const getTodayIso = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const getRoughWeight = (d) => parseFloat(d?.weight) || 0;
+const getActualOrRoughWeight = (d) => parseFloat(d?.actualWeight || d?.weight) || 0;
+const getAssignedDate = (d) => normalizeDateStr(d?.assignedDate || d?.receivedDate);
+const getDepositDate = (d) => {
+  if (!d || d.status === 'WORKER RETURN' || d.status === 'REWORK') return '';
+  if (d.depositedDate) return normalizeDateStr(d.depositedDate);
+  if (COMPLETED_STATUSES.includes(d.status)) {
+    return normalizeDateStr(d.verifiedDate || d.completedDate);
+  }
+  return '';
+};
 
 const WorkerDetails = () => {
   const { id } = useParams();
@@ -37,8 +78,217 @@ const WorkerDetails = () => {
   const [pageSize, setPageSize] = useState(20);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [dateActivityMode, setDateActivityMode] = useState('all'); // 'all' | 'received' | 'deposited'
 
   const worker = workers.find((w) => w.id === id);
+  const workerId = worker?.id;
+
+  const workerDiamonds = useMemo(() => {
+    if (!workerId) return [];
+    return diamonds.filter((d) => d.assignedWorkerId === workerId);
+  }, [diamonds, workerId]);
+
+  // Apply From/To date range and search/status for overall KPI & Date-Wise table
+  const rangeFilteredWorkable = useMemo(() => {
+    return workerDiamonds.filter((d) => {
+      if (d.status === 'WORKER RETURN') return false;
+      const aDate = getAssignedDate(d);
+      const depDate = getDepositDate(d);
+      if (fromDate) {
+        const inRange = (aDate && aDate >= fromDate) || (depDate && depDate >= fromDate);
+        if (!inRange) return false;
+      }
+      if (toDate) {
+        const inRange = (aDate && aDate <= toDate) || (depDate && depDate <= toDate);
+        if (!inRange) return false;
+      }
+      return true;
+    });
+  }, [workerDiamonds, fromDate, toDate]);
+
+  const totalAssignedList = rangeFilteredWorkable;
+  const totalAssigned = totalAssignedList.length;
+  const totalAssignedWeight = totalAssignedList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+
+  const inProgressList = totalAssignedList.filter((d) => IN_PROGRESS_STATUSES.includes(d.status));
+  const inProgress = inProgressList.length;
+  const inProgressWeight = inProgressList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+
+  const completedList = totalAssignedList.filter((d) => COMPLETED_STATUSES.includes(d.status));
+  const completed = completedList.length;
+  const completedWeight = completedList.reduce((sum, d) => sum + getActualOrRoughWeight(d), 0);
+  const completedRoughWeight = completedList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+
+  const pendingList = totalAssignedList.filter((d) => PENDING_STATUSES.includes(d.status));
+  const pending = pendingList.length;
+  const pendingWeight = pendingList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+
+  // Selected Date Daily Breakdown (Received on date vs Deposited on date + Completed/Pending)
+  const selectedDateStats = useMemo(() => {
+    if (!selectedDate) return null;
+    const workable = workerDiamonds.filter((d) => d.status !== 'WORKER RETURN');
+
+    const receivedOnDate = workable.filter((d) => getAssignedDate(d) === selectedDate);
+    const depositedOnDate = workable.filter((d) => getDepositDate(d) === selectedDate);
+
+    const completedFromDateBatch = receivedOnDate.filter((d) => COMPLETED_STATUSES.includes(d.status));
+    const inProgressFromDateBatch = receivedOnDate.filter((d) => IN_PROGRESS_STATUSES.includes(d.status));
+    const pendingFromDateBatch = receivedOnDate.filter((d) => PENDING_STATUSES.includes(d.status));
+
+    return {
+      date: selectedDate,
+      receivedCount: receivedOnDate.length,
+      receivedWeight: receivedOnDate.reduce((s, d) => s + getRoughWeight(d), 0),
+      depositedCount: depositedOnDate.length,
+      depositedWeight: depositedOnDate.reduce((s, d) => s + getActualOrRoughWeight(d), 0),
+      depositedRoughWeight: depositedOnDate.reduce((s, d) => s + getRoughWeight(d), 0),
+      completedCount: completedFromDateBatch.length,
+      completedWeight: completedFromDateBatch.reduce((s, d) => s + getActualOrRoughWeight(d), 0),
+      inProgressCount: inProgressFromDateBatch.length,
+      inProgressWeight: inProgressFromDateBatch.reduce((s, d) => s + getRoughWeight(d), 0),
+      pendingCount: pendingFromDateBatch.length,
+      pendingWeight: pendingFromDateBatch.reduce((s, d) => s + getRoughWeight(d), 0)
+    };
+  }, [workerDiamonds, selectedDate]);
+
+  // Date-Wise Summary Table (grouped across all Assigned & Deposit dates)
+  const dateWiseSummary = useMemo(() => {
+    const map = {};
+    const ensureRow = (dateKey) => {
+      if (!map[dateKey]) {
+        map[dateKey] = {
+          date: dateKey,
+          received: 0,
+          receivedWeight: 0,
+          deposited: 0,
+          depositedWeight: 0,
+          depositedRoughWeight: 0,
+          completed: 0,
+          completedWeight: 0,
+          completedRoughWeight: 0,
+          inProgress: 0,
+          inProgressWeight: 0,
+          pending: 0,
+          pendingWeight: 0
+        };
+      }
+      return map[dateKey];
+    };
+
+    workerDiamonds.forEach((d) => {
+      if (d.status === 'WORKER RETURN') return;
+      const aDate = getAssignedDate(d);
+      const depDate = getDepositDate(d);
+      const roughW = getRoughWeight(d);
+      const effW = getActualOrRoughWeight(d);
+
+      if (aDate) {
+        const matchesFrom = !fromDate || aDate >= fromDate;
+        const matchesTo = !toDate || aDate <= toDate;
+        if (matchesFrom && matchesTo) {
+          const row = ensureRow(aDate);
+          row.received += 1;
+          row.receivedWeight += roughW;
+          if (COMPLETED_STATUSES.includes(d.status)) {
+            row.completed += 1;
+            row.completedWeight += effW;
+            row.completedRoughWeight += roughW;
+          } else if (IN_PROGRESS_STATUSES.includes(d.status)) {
+            row.inProgress += 1;
+            row.inProgressWeight += roughW;
+          } else {
+            row.pending += 1;
+            row.pendingWeight += roughW;
+          }
+        }
+      }
+
+      if (depDate) {
+        const matchesFrom = !fromDate || depDate >= fromDate;
+        const matchesTo = !toDate || depDate <= toDate;
+        if (matchesFrom && matchesTo) {
+          const depRow = ensureRow(depDate);
+          depRow.deposited += 1;
+          depRow.depositedWeight += effW;
+          depRow.depositedRoughWeight += roughW;
+        }
+      }
+    });
+
+    return Object.values(map).sort((a, b) => new Date(b.date) - new Date(a.date));
+  }, [workerDiamonds, fromDate, toDate]);
+
+  const dateWiseTotals = useMemo(() => {
+    return dateWiseSummary.reduce(
+      (acc, r) => ({
+        received: acc.received + r.received,
+        receivedWeight: acc.receivedWeight + r.receivedWeight,
+        deposited: acc.deposited + r.deposited,
+        depositedWeight: acc.depositedWeight + r.depositedWeight,
+        completed: acc.completed + r.completed,
+        completedWeight: acc.completedWeight + r.completedWeight,
+        inProgress: acc.inProgress + r.inProgress,
+        inProgressWeight: acc.inProgressWeight + r.inProgressWeight,
+        pending: acc.pending + r.pending,
+        pendingWeight: acc.pendingWeight + r.pendingWeight
+      }),
+      {
+        received: 0,
+        receivedWeight: 0,
+        deposited: 0,
+        depositedWeight: 0,
+        completed: 0,
+        completedWeight: 0,
+        inProgress: 0,
+        inProgressWeight: 0,
+        pending: 0,
+        pendingWeight: 0
+      }
+    );
+  }, [dateWiseSummary]);
+
+  // Filter diamonds based on selected date, date range, search and status
+  const filteredDiamonds = useMemo(() => {
+    return workerDiamonds.filter((d) => {
+      const aDate = getAssignedDate(d);
+      const depDate = getDepositDate(d);
+
+      if (selectedDate) {
+        if (dateActivityMode === 'received') {
+          if (aDate !== selectedDate) return false;
+        } else if (dateActivityMode === 'deposited') {
+          if (depDate !== selectedDate) return false;
+        } else {
+          if (aDate !== selectedDate && depDate !== selectedDate) return false;
+        }
+      } else {
+        if (fromDate && (!aDate || aDate < fromDate) && (!depDate || depDate < fromDate)) return false;
+        if (toDate && (!aDate || aDate > toDate) && (!depDate || depDate > toDate)) return false;
+      }
+
+      if (statusFilter && d.status !== statusFilter) return false;
+      if (searchTerm) {
+        const q = searchTerm.toLowerCase().trim();
+        const matchBarcode = String(d.barcode || '').toLowerCase().includes(q);
+        const matchComp = String(d.companyName || '').toLowerCase().includes(q);
+        const matchCode = String(d.companyCode || '').toLowerCase().includes(q);
+        const matchShape = String(d.shape || d.size || '').toLowerCase().includes(q);
+        if (!matchBarcode && !matchComp && !matchCode && !matchShape) return false;
+      }
+      return true;
+    });
+  }, [workerDiamonds, selectedDate, dateActivityMode, fromDate, toDate, searchTerm, statusFilter]);
+
+  // Calculate pagination boundaries
+  const totalCount = filteredDiamonds.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const safeCurrentPage = Math.min(currentPage, totalPages);
+  const startIndex = (safeCurrentPage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalCount);
+  const paginatedDiamonds = filteredDiamonds.slice(startIndex, endIndex);
 
   if (!worker) {
     return (
@@ -52,39 +302,6 @@ const WorkerDetails = () => {
       </PrivateLayout>
     );
   }
-
-  const workerDiamonds = useMemo(() => {
-    return diamonds.filter((d) => d.assignedWorkerId === worker.id);
-  }, [diamonds, worker.id]);
-
-  const totalAssigned = workerDiamonds.filter((d) => d.status !== 'WORKER RETURN').length;
-  const inProgress = workerDiamonds.filter((d) => ['IN PROGRESS', 'WORK COMPLETED'].includes(d.status)).length;
-  const completed = workerDiamonds.filter((d) => ['COMPLETED', 'VERIFIED', 'DEPOSITED'].includes(d.status)).length;
-  const pending = workerDiamonds.filter((d) => ['ASSIGNED', 'REWORK'].includes(d.status)).length;
-
-  // Filter diamonds based on search and status
-  const filteredDiamonds = useMemo(() => {
-    return workerDiamonds.filter((d) => {
-      if (statusFilter && d.status !== statusFilter) return false;
-      if (searchTerm) {
-        const q = searchTerm.toLowerCase().trim();
-        const matchBarcode = String(d.barcode || '').toLowerCase().includes(q);
-        const matchComp = String(d.companyName || '').toLowerCase().includes(q);
-        const matchCode = String(d.companyCode || '').toLowerCase().includes(q);
-        const matchShape = String(d.shape || d.size || '').toLowerCase().includes(q);
-        if (!matchBarcode && !matchComp && !matchCode && !matchShape) return false;
-      }
-      return true;
-    });
-  }, [workerDiamonds, searchTerm, statusFilter]);
-
-  // Calculate pagination boundaries
-  const totalCount = filteredDiamonds.length;
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const safeCurrentPage = Math.min(currentPage, totalPages);
-  const startIndex = (safeCurrentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, totalCount);
-  const paginatedDiamonds = filteredDiamonds.slice(startIndex, endIndex);
 
   const handleOpenTimeline = (diamond) => {
     setSelectedDiamond(diamond);
@@ -141,17 +358,371 @@ const WorkerDetails = () => {
 
       {/* Stats KPI */}
       <div className="row g-3 mb-4">
-        <div className="col-md-3">
-          <StatCard title="Total Assigned" value={totalAssigned} icon={Gem} colorType="total" />
+        <div className="col-6 col-md-3">
+          <StatCard
+            title="Total Assigned"
+            value={totalAssigned}
+            unit="pcs"
+            weight={totalAssignedWeight}
+            weightLabel="Assigned Wt"
+            icon={Gem}
+            colorType="total"
+            subtitle={fromDate || toDate ? 'Selected range' : 'All-time assigned'}
+          />
         </div>
-        <div className="col-md-3">
-          <StatCard title="In Progress" value={inProgress} icon={Activity} colorType="production" />
+        <div className="col-6 col-md-3">
+          <StatCard
+            title="In Progress"
+            value={inProgress}
+            unit="pcs"
+            weight={inProgressWeight}
+            weightLabel="Active Wt"
+            icon={Activity}
+            colorType="production"
+            subtitle="Active on bench"
+          />
         </div>
-        <div className="col-md-3">
-          <StatCard title="Completed" value={completed} icon={CheckCircle2} colorType="completed" />
+        <div className="col-6 col-md-3">
+          <StatCard
+            title="Completed"
+            value={completed}
+            unit="pcs"
+            weight={completedWeight}
+            weightLabel="Actual/Polished Wt"
+            icon={CheckCircle2}
+            colorType="completed"
+            subtitle={`Rough: ${completedRoughWeight.toFixed(3)} ct`}
+          />
         </div>
-        <div className="col-md-3">
-          <StatCard title="Pending Deposit" value={pending} icon={Clock} colorType="pending" />
+        <div className="col-6 col-md-3">
+          <StatCard
+            title="Pending Deposit"
+            value={pending}
+            unit="pcs"
+            weight={pendingWeight}
+            weightLabel="Pending Wt"
+            icon={Clock}
+            colorType="pending"
+            subtitle="Awaiting deposit / rework"
+          />
+        </div>
+      </div>
+
+      {/* Date Filter & Selected Date Activity Section */}
+      <div className="card card-custom p-3 p-md-4 mb-4 shadow-sm">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h6 className="font-heading fw-bold text-navy mb-0 d-flex align-items-center" style={{ color: '#0A192F' }}>
+            <Calendar size={18} className="me-2 text-warning" /> Date-Wise Filter & Selected Date Activity
+          </h6>
+          <div className="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-primary rounded-pill px-3 py-1 fw-semibold"
+              style={{ fontSize: '0.78rem' }}
+              onClick={() => {
+                setSelectedDate(getTodayIso());
+                setFromDate('');
+                setToDate('');
+                setDateActivityMode('all');
+                setCurrentPage(1);
+              }}
+            >
+              Today
+            </button>
+            {(selectedDate || fromDate || toDate) && (
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary rounded-pill px-3 py-1"
+                style={{ fontSize: '0.78rem' }}
+                onClick={() => {
+                  setSelectedDate('');
+                  setFromDate('');
+                  setToDate('');
+                  setDateActivityMode('all');
+                  setCurrentPage(1);
+                }}
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="row g-3 align-items-end">
+          <div className="col-12 col-sm-6 col-lg-4">
+            <label className="form-label fw-semibold small text-muted mb-1">
+              Selected Date (Receive &amp; Deposit Check)
+            </label>
+            <input
+              type="date"
+              className="form-control"
+              value={selectedDate}
+              onChange={(e) => {
+                setSelectedDate(e.target.value);
+                setFromDate('');
+                setToDate('');
+                setDateActivityMode('all');
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+          <div className="col-12 col-sm-6 col-lg-4">
+            <label className="form-label fw-semibold small text-muted mb-1">From Date (Range)</label>
+            <input
+              type="date"
+              className="form-control"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setSelectedDate('');
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+          <div className="col-12 col-sm-6 col-lg-4">
+            <label className="form-label fw-semibold small text-muted mb-1">To Date (Range)</label>
+            <input
+              type="date"
+              className="form-control"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setSelectedDate('');
+                setCurrentPage(1);
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Selected Date Daily Snapshot */}
+        {selectedDateStats && (
+          <div className="mt-4 pt-3 border-top">
+            <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div className="d-flex align-items-center gap-2">
+                <span className="badge font-mono fw-bold px-2.5 py-1.5" style={{ backgroundColor: '#0A192F', color: '#D4AF37' }}>
+                  {selectedDateStats.date}
+                </span>
+                <span className="fw-bold text-navy small" style={{ color: '#0A192F' }}>
+                  Daily Worker Snapshot
+                </span>
+              </div>
+              <div className="btn-group btn-group-sm" role="group">
+                <button
+                  type="button"
+                  className={`btn ${dateActivityMode === 'all' ? 'btn-navy text-white' : 'btn-outline-secondary'}`}
+                  onClick={() => { setDateActivityMode('all'); setCurrentPage(1); }}
+                >
+                  All Activity
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${dateActivityMode === 'received' ? 'btn-navy text-white' : 'btn-outline-secondary'}`}
+                  onClick={() => { setDateActivityMode('received'); setCurrentPage(1); }}
+                >
+                  Received ({selectedDateStats.receivedCount})
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${dateActivityMode === 'deposited' ? 'btn-navy text-white' : 'btn-outline-secondary'}`}
+                  onClick={() => { setDateActivityMode('deposited'); setCurrentPage(1); }}
+                >
+                  Deposited ({selectedDateStats.depositedCount})
+                </button>
+              </div>
+            </div>
+
+            <div className="row g-2.5">
+              <div className="col-6 col-lg-3">
+                <div className="p-3 rounded-3 border bg-light h-100">
+                  <div className="d-flex align-items-center justify-content-between mb-1">
+                    <span className="text-uppercase fw-bold text-muted" style={{ fontSize: '0.68rem' }}>Received on Date</span>
+                    <Inbox size={15} className="text-primary" />
+                  </div>
+                  <div className="fs-4 fw-bold font-heading" style={{ color: '#0A192F' }}>
+                    {selectedDateStats.receivedCount} <span className="fs-6 fw-normal text-muted">pcs</span>
+                  </div>
+                  <div className="small font-mono fw-bold text-primary">
+                    {selectedDateStats.receivedWeight.toFixed(3)} ct <span className="fw-normal text-muted">(Rough)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="col-6 col-lg-3">
+                <div className="p-3 rounded-3 border h-100" style={{ backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }}>
+                  <div className="d-flex align-items-center justify-content-between mb-1">
+                    <span className="text-uppercase fw-bold" style={{ fontSize: '0.68rem', color: '#4338CA' }}>Deposited on Date</span>
+                    <PackageCheck size={15} style={{ color: '#4338CA' }} />
+                  </div>
+                  <div className="fs-4 fw-bold font-heading" style={{ color: '#312E81' }}>
+                    {selectedDateStats.depositedCount} <span className="fs-6 fw-normal" style={{ color: '#4338CA' }}>pcs</span>
+                  </div>
+                  <div className="small font-mono fw-bold" style={{ color: '#4338CA' }}>
+                    {selectedDateStats.depositedWeight.toFixed(3)} ct <span className="fw-normal">(Rough: {selectedDateStats.depositedRoughWeight.toFixed(3)} ct)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="col-6 col-lg-3">
+                <div className="p-3 rounded-3 border h-100" style={{ backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }}>
+                  <div className="d-flex align-items-center justify-content-between mb-1">
+                    <span className="text-uppercase fw-bold" style={{ fontSize: '0.68rem', color: '#15803D' }}>Completed (Date Batch)</span>
+                    <CheckCircle2 size={15} style={{ color: '#15803D' }} />
+                  </div>
+                  <div className="fs-4 fw-bold font-heading" style={{ color: '#14532D' }}>
+                    {selectedDateStats.completedCount} <span className="fs-6 fw-normal" style={{ color: '#15803D' }}>pcs</span>
+                  </div>
+                  <div className="small font-mono fw-bold" style={{ color: '#15803D' }}>
+                    {selectedDateStats.completedWeight.toFixed(3)} ct
+                  </div>
+                </div>
+              </div>
+
+              <div className="col-6 col-lg-3">
+                <div className="p-3 rounded-3 border h-100" style={{ backgroundColor: '#FFFBEB', borderColor: '#FDE68A' }}>
+                  <div className="d-flex align-items-center justify-content-between mb-1">
+                    <span className="text-uppercase fw-bold" style={{ fontSize: '0.68rem', color: '#B45309' }}>Pending (Date Batch)</span>
+                    <Clock size={15} style={{ color: '#B45309' }} />
+                  </div>
+                  <div className="fs-4 fw-bold font-heading" style={{ color: '#78350F' }}>
+                    {selectedDateStats.pendingCount + selectedDateStats.inProgressCount}{' '}
+                    <span className="fs-6 fw-normal" style={{ color: '#B45309' }}>pcs</span>
+                  </div>
+                  <div className="small font-mono fw-bold" style={{ color: '#B45309' }}>
+                    {(selectedDateStats.pendingWeight + selectedDateStats.inProgressWeight).toFixed(3)} ct{' '}
+                    {selectedDateStats.inProgressCount > 0 && (
+                      <span className="fw-normal">({selectedDateStats.inProgressCount} in prog.)</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Date-Wise Worker Production Summary Table */}
+      <div className="card card-custom p-3 p-md-4 mb-4 shadow-sm">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h6 className="font-heading fw-bold text-navy mb-0 d-flex align-items-center" style={{ color: '#0A192F' }}>
+            <Calendar size={18} className="me-2 text-warning" /> Date-Wise Worker Production &amp; Weight Summary
+          </h6>
+          <small className="text-muted">Click any date row to inspect receive &amp; deposit activity</small>
+        </div>
+
+        <div className="table-responsive">
+          <table className="table table-custom table-sticky-first table-hover text-center align-middle mb-0">
+            <thead>
+              <tr>
+                <th className="text-start text-nowrap">DATE</th>
+                <th className="text-nowrap text-center">RECEIVED (ASSIGNED)</th>
+                <th className="text-nowrap text-center">DEPOSITED (ON DATE)</th>
+                <th className="text-nowrap text-center">COMPLETED</th>
+                <th className="text-nowrap text-center">IN PROGRESS</th>
+                <th className="text-nowrap text-center">PENDING</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dateWiseSummary.length === 0 ? (
+                <tr>
+                  <td colSpan="6" className="text-muted py-4">
+                    No date-wise production records found for this worker.
+                  </td>
+                </tr>
+              ) : (
+                dateWiseSummary.map((row) => {
+                  const isSelectedRow = selectedDate === row.date;
+                  return (
+                    <tr
+                      key={row.date}
+                      onClick={() => {
+                        setSelectedDate(isSelectedRow ? '' : row.date);
+                        setDateActivityMode('all');
+                        setCurrentPage(1);
+                      }}
+                      style={{
+                        cursor: 'pointer',
+                        backgroundColor: isSelectedRow ? '#EFF6FF' : undefined
+                      }}
+                    >
+                      <td className="text-start fw-bold text-nowrap font-mono" style={{ color: '#0A192F' }}>
+                        {row.date}
+                        {isSelectedRow && (
+                          <span className="badge bg-primary ms-2" style={{ fontSize: '0.65rem' }}>Selected</span>
+                        )}
+                      </td>
+                      <td className="text-center">
+                        <span className="badge font-mono fw-bold px-2.5 py-1" style={{ backgroundColor: '#F1F5F9', color: '#0A192F', border: '1px solid #CBD5E1' }}>
+                          {row.received} pcs
+                        </span>
+                        <div className="small font-mono fw-semibold text-dark mt-1">
+                          {row.receivedWeight.toFixed(3)} ct
+                        </div>
+                      </td>
+                      <td className="text-center">
+                        <span className="badge px-2.5 py-1 fw-bold font-mono" style={{ backgroundColor: '#EEF2FF', color: '#4338CA', border: '1px solid #C7D2FE' }}>
+                          {row.deposited} pcs
+                        </span>
+                        <div className="small font-mono fw-semibold mt-1" style={{ color: '#4338CA' }}>
+                          {row.depositedWeight.toFixed(3)} ct
+                        </div>
+                      </td>
+                      <td className="text-center">
+                        <span className="badge px-2.5 py-1 fw-bold font-mono" style={{ backgroundColor: '#DCFCE7', color: '#15803D', border: '1px solid #86EFAC' }}>
+                          {row.completed} pcs
+                        </span>
+                        <div className="small font-mono fw-semibold mt-1" style={{ color: '#15803D' }}>
+                          {row.completedWeight.toFixed(3)} ct
+                        </div>
+                      </td>
+                      <td className="text-center">
+                        <span className="badge px-2.5 py-1 fw-bold font-mono" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FCD34D' }}>
+                          {row.inProgress} pcs
+                        </span>
+                        <div className="small font-mono fw-semibold mt-1" style={{ color: '#B45309' }}>
+                          {row.inProgressWeight.toFixed(3)} ct
+                        </div>
+                      </td>
+                      <td className="text-center">
+                        <span className="badge px-2.5 py-1 fw-bold font-mono" style={{ backgroundColor: '#F1F5F9', color: '#475569', border: '1px solid #CBD5E1' }}>
+                          {row.pending} pcs
+                        </span>
+                        <div className="small font-mono fw-semibold text-muted mt-1">
+                          {row.pendingWeight.toFixed(3)} ct
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+            {dateWiseSummary.length > 0 && (
+              <tfoot className="table-light fw-bold">
+                <tr>
+                  <td className="text-start text-navy font-heading" style={{ color: '#0A192F' }}>TOTAL</td>
+                  <td className="text-center font-mono">
+                    <div>{dateWiseTotals.received} pcs</div>
+                    <small className="text-dark">{dateWiseTotals.receivedWeight.toFixed(3)} ct</small>
+                  </td>
+                  <td className="text-center font-mono" style={{ color: '#4338CA' }}>
+                    <div>{dateWiseTotals.deposited} pcs</div>
+                    <small>{dateWiseTotals.depositedWeight.toFixed(3)} ct</small>
+                  </td>
+                  <td className="text-center font-mono" style={{ color: '#15803D' }}>
+                    <div>{dateWiseTotals.completed} pcs</div>
+                    <small>{dateWiseTotals.completedWeight.toFixed(3)} ct</small>
+                  </td>
+                  <td className="text-center font-mono" style={{ color: '#B45309' }}>
+                    <div>{dateWiseTotals.inProgress} pcs</div>
+                    <small>{dateWiseTotals.inProgressWeight.toFixed(3)} ct</small>
+                  </td>
+                  <td className="text-center font-mono text-muted">
+                    <div>{dateWiseTotals.pending} pcs</div>
+                    <small>{dateWiseTotals.pendingWeight.toFixed(3)} ct</small>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
         </div>
       </div>
 
@@ -228,23 +799,25 @@ const WorkerDetails = () => {
                 <th>Barcode</th>
                 <th>Company</th>
                 <th>Shape</th>
-                <th>Weight</th>
-                <th>Assigned Date</th>
-                <th>Completed Date</th>
-                <th>Status</th>
-                <th className="text-end">Actions</th>
+                <th className="text-nowrap">Rough Wt</th>
+                <th className="text-nowrap">Actual Wt</th>
+                <th className="text-nowrap">Assigned Date</th>
+                <th className="text-nowrap">Deposited Date</th>
+                <th className="text-nowrap">Completed Date</th>
+                <th className="text-nowrap">Status</th>
+                <th className="text-end text-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody>
               {workerDiamonds.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="text-center py-4 text-muted">
+                  <td colSpan="11" className="text-center py-4 text-muted">
                     No diamond assignments recorded for this worker.
                   </td>
                 </tr>
               ) : filteredDiamonds.length === 0 ? (
                 <tr>
-                  <td colSpan="9" className="text-center py-4 text-muted">
+                  <td colSpan="11" className="text-center py-4 text-muted">
                     No diamonds found matching your search criteria.
                   </td>
                 </tr>
@@ -262,18 +835,23 @@ const WorkerDetails = () => {
                       <span className="badge bg-light text-navy border ms-2">{d.companyCode}</span>
                     </td>
                     <td className="small">{d.shape || d.size || '-'}</td>
-                    <td className="fw-semibold">{d.weight} ct</td>
-                    <td className="small text-muted">{d.assignedDate || d.receivedDate}</td>
-                    <td className="small text-muted">{d.completedDate || '-'}</td>
-                    <td>
+                    <td className="fw-semibold font-mono text-nowrap">{d.weight} ct</td>
+                    <td className="small font-mono text-success fw-semibold text-nowrap">
+                      {d.actualWeight ? `${d.actualWeight} ct` : '—'}
+                    </td>
+                    <td className="small text-muted text-nowrap">{getAssignedDate(d) || '-'}</td>
+                    <td className="small text-muted text-nowrap">{getDepositDate(d) || '-'}</td>
+                    <td className="small text-muted text-nowrap">{d.completedDate || d.verifiedDate || '-'}</td>
+                    <td className="text-nowrap">
                       <Badge status={d.status} />
                     </td>
-                    <td className="text-end">
+                    <td className="text-end text-nowrap">
                       <button
-                        className="btn btn-sm btn-outline-primary rounded-pill px-3"
+                        className="btn btn-compact-sm btn-outline-primary rounded-pill text-nowrap d-inline-flex align-items-center"
                         onClick={() => handleOpenTimeline(d)}
+                        title="View Timeline"
                       >
-                        <Eye size={14} className="me-1" /> View Timeline
+                        <Eye size={13} className="me-1" /> History
                       </button>
                     </td>
                   </tr>
