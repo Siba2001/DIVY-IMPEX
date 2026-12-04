@@ -301,7 +301,7 @@ const Companies = () => {
                 const allCompDiamonds = diamonds.filter((d) => d.companyId === c.id);
                 const compDiamonds = allCompDiamonds.filter((d) => d.status !== 'WORKER RETURN');
                 const workerReturnDiamonds = allCompDiamonds.filter((d) => d.status === 'WORKER RETURN');
-                const totalReceived = compDiamonds.length;
+                const totalReceived = allCompDiamonds.length;
                 const completed = compDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
                 const pending = compDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
                 const workerReturnCount = workerReturnDiamonds.length;
@@ -433,7 +433,7 @@ const Companies = () => {
                       const allCompDiamonds = diamonds.filter((d) => d.companyId === c.id);
                       const compDiamonds = allCompDiamonds.filter((d) => d.status !== 'WORKER RETURN');
                       const workerReturnDiamonds = allCompDiamonds.filter((d) => d.status === 'WORKER RETURN');
-                      const totalReceived = compDiamonds.length;
+                      const totalReceived = allCompDiamonds.length;
                       const completed = compDiamonds.filter((d) => ['COMPLETED', 'VERIFIED'].includes(d.status)).length;
                       const pending = compDiamonds.filter((d) => ['RECEIVED', 'ASSIGNED', 'DEPOSITED', 'REWORK'].includes(d.status)).length;
                       const workerReturnCount = workerReturnDiamonds.length;

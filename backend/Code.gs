@@ -220,7 +220,7 @@ var HEADERS = {
     'perotick', 'color', 'receivedDate', 'receivedBy',
     'assignedWorkerId', 'assignedWorkerName', 'assignedDate',
     'status', 'completedDate', 'completedBy', 'depositedDate',
-    'verifiedDate', 'verifiedBy', 'remarks'
+    'verifiedDate', 'verifiedBy', 'dispatchedDate', 'challanNo', 'remarks'
   ],
   Histories: ['id', 'diamondId', 'barcode', 'action', 'performedBy', 'date', 'time', 'remarks'],
   Users: ['id', 'username', 'passwordHash', 'role', 'name', 'email', 'status', 'createdAt']
@@ -595,6 +595,14 @@ function appendRowToSheet(sheetName, obj) {
       sheet.getRange(1, headers.length + 1).setValue('shape');
       headers.push('shape');
     }
+    if (headers.indexOf('dispatchedDate') === -1) {
+      sheet.getRange(1, headers.length + 1).setValue('dispatchedDate');
+      headers.push('dispatchedDate');
+    }
+    if (headers.indexOf('challanNo') === -1) {
+      sheet.getRange(1, headers.length + 1).setValue('challanNo');
+      headers.push('challanNo');
+    }
   }
 
   var rowValues = [];
@@ -619,6 +627,16 @@ function updateRowInSheet(sheetName, idField, idValue, updateObj) {
 
   var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   var headers = values[0];
+
+  if (sheetName === SHEETS.DIAMONDS && updateObj) {
+    ['dispatchedDate', 'challanNo'].forEach(function (colName) {
+      if (updateObj[colName] !== undefined && headers.indexOf(colName) === -1) {
+        sheet.getRange(1, headers.length + 1).setValue(colName);
+        headers.push(colName);
+      }
+    });
+  }
+
   var idColIdx = headers.indexOf(idField);
 
   if (idColIdx === -1) throw new Error('Column ' + idField + ' not found');
@@ -654,6 +672,16 @@ function deleteRowFromSheet(sheetName, idField, idValue) {
 
   var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   var headers = values[0];
+
+  if (sheetName === SHEETS.DIAMONDS && updateObj) {
+    ['dispatchedDate', 'challanNo'].forEach(function (colName) {
+      if (updateObj[colName] !== undefined && headers.indexOf(colName) === -1) {
+        sheet.getRange(1, headers.length + 1).setValue(colName);
+        headers.push(colName);
+      }
+    });
+  }
+
   var idColIdx = headers.indexOf(idField);
 
   if (idColIdx === -1) throw new Error('Column ' + idField + ' not found');
@@ -1247,8 +1275,12 @@ function submitDiamondsToCompany(data) {
   var receiver = data.receiverName || 'Company Representative';
   var company = data.companyName || 'Client Company';
 
+  var dispatchDate = data.dispatchDate || timeInfo.isoDate;
+
   var updateData = {
     status: 'RETURNED',
+    dispatchedDate: dispatchDate,
+    challanNo: challanNo,
     remarks: 'Returned to ' + company + ' under Challan #' + challanNo
   };
 

@@ -241,6 +241,21 @@ const getFormattedCurrentTime = () => {
   return { dateStr, timeStr, isoDate: now.toISOString().split('T')[0] };
 };
 
+// Parse date string safely into local yyyy-MM-dd without timezone day-shift
+const normalizeIsoDate = (val) => {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const day = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  return '';
+};
+
 // Helper: Sanitize & normalize diamond records so roughCutNo and shape are always consistent
 export const normalizeDiamond = (d) => {
   if (!d) return d;
@@ -278,29 +293,68 @@ export const normalizeDiamond = (d) => {
   const rawTargetWeight = d.targetWeight ?? d.TargetWeight ?? d['Target Weight'] ?? null;
   const parsedTarget = rawTargetWeight !== null && rawTargetWeight !== '' ? parseFloat(rawTargetWeight) : null;
 
+  const rawDispatchedDate = d.dispatchedDate ?? d.DispatchedDate ?? d.returnDate ?? d.ReturnDate ?? d['Return Date'] ?? d['Dispatched Date'] ?? '';
+  const cleanDispatchedDate = normalizeIsoDate(rawDispatchedDate);
+
   return {
     ...d,
     roughCutNo: formattedRough,
     serialNo: formattedSerial,
     batchTotalWeight: rawBatchWeight ? parseFloat(rawBatchWeight) : null,
     targetWeight: parsedTarget && !isNaN(parsedTarget) && parsedTarget > 0 ? parsedTarget : (d.targetWeight || null),
+    dispatchedDate: cleanDispatchedDate || d.dispatchedDate || '',
     shape: shapeVal,
     barcode: cleanBarcode
   };
 };
 
-// Helper: Recover roughCutNo and targetWeight/perotick/color from historical inward remarks if sheet column was missing in older records
+// Helper: Recover roughCutNo, targetWeight/perotick/color, and dispatchedDate (Return Date) from histories/dispatches
 export const backfillRoughFromHistories = (diamonds, histories) => {
-  if (!Array.isArray(diamonds) || !Array.isArray(histories)) return diamonds;
+  if (!Array.isArray(diamonds)) return diamonds;
+  const historyList = Array.isArray(histories) ? histories : [];
   const roughMap = {};
   const targetMap = {};
   const perotickMap = {};
   const colorMap = {};
+  const dispatchDateMap = {};
 
-  histories.forEach((h) => {
+  // First check saved local dispatch challans for exact return dates
+  const savedDispatches = getItem(STORAGE_KEYS.DISPATCHES);
+  if (Array.isArray(savedDispatches)) {
+    savedDispatches.forEach((dp) => {
+      const dpDate = normalizeIsoDate(dp?.dispatchDate);
+      if (!dpDate) return;
+      (dp.diamondIds || []).forEach((dId) => {
+        if (dId && !dispatchDateMap[String(dId)]) {
+          dispatchDateMap[String(dId)] = dpDate;
+        }
+      });
+      (dp.barcodes || []).forEach((b) => {
+        const bc = String(b || '').trim().toUpperCase();
+        if (bc && !dispatchDateMap[bc]) {
+          dispatchDateMap[bc] = dpDate;
+        }
+      });
+    });
+  }
+
+  historyList.forEach((h) => {
+    const bc = String(h.barcode || '').trim().toUpperCase();
+    const dKey = h.diamondId ? `${h.diamondId}` : bc;
+
+    if (String(h.action || '').trim().toLowerCase() === 'submitted to company' && h.date) {
+      const parsedReturnDate = normalizeIsoDate(h.date);
+      if (parsedReturnDate) {
+        if (h.diamondId && !dispatchDateMap[String(h.diamondId)]) {
+          dispatchDateMap[String(h.diamondId)] = parsedReturnDate;
+        }
+        if (bc && !dispatchDateMap[bc]) {
+          dispatchDateMap[bc] = parsedReturnDate;
+        }
+      }
+    }
+
     if (h.barcode && h.remarks && typeof h.remarks === 'string') {
-      const bc = String(h.barcode).trim().toUpperCase();
-      const dKey = h.diamondId ? `${h.diamondId}` : bc;
 
       const roughMatch = h.remarks.match(/Rough(?:\s*No|\.No|\/Cut\.No)?[:#\s]+([A-Za-z0-9_-]+)/i);
       if (roughMatch && roughMatch[1]) {
@@ -347,19 +401,23 @@ export const backfillRoughFromHistories = (diamonds, histories) => {
     const recoveredTarget = d.targetWeight || targetMap[dKey] || targetMap[bc] || null;
     const recoveredPerotick = d.perotick || perotickMap[dKey] || perotickMap[bc] || '';
     const recoveredColor = d.color || d.diamondColor || colorMap[dKey] || colorMap[bc] || '';
+    const existingDispatchDate = normalizeIsoDate(d.dispatchedDate || d.returnDate);
+    const recoveredDispatchDate = existingDispatchDate || (d.status === 'RETURNED' ? (dispatchDateMap[dKey] || dispatchDateMap[bc] || '') : '');
 
     if (
       recoveredRough !== d.roughCutNo ||
       recoveredTarget !== d.targetWeight ||
       recoveredPerotick !== (d.perotick || '') ||
-      recoveredColor !== (d.color || d.diamondColor || '')
+      recoveredColor !== (d.color || d.diamondColor || '') ||
+      recoveredDispatchDate !== (d.dispatchedDate || '')
     ) {
       return {
         ...d,
         roughCutNo: recoveredRough,
         targetWeight: recoveredTarget,
         perotick: recoveredPerotick,
-        color: recoveredColor
+        color: recoveredColor,
+        dispatchedDate: recoveredDispatchDate
       };
     }
     return d;

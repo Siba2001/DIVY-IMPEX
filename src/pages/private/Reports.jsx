@@ -26,6 +26,22 @@ import {
   ListOrdered
 } from 'lucide-react';
 
+const normalizeDateStr = (val) => {
+  if (!val) return '';
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const day = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+  return '';
+};
+
+const getReturnDate = (d) => normalizeDateStr(d?.dispatchedDate || d?.returnDate);
+
 const Reports = () => {
   const { diamonds, companies, workers } = useDiamonds();
   const { user } = useAuth();
@@ -97,14 +113,18 @@ const Reports = () => {
     }));
   };
 
+  const isReturnDateMode = statusFilter === 'RETURNED';
+
   // Filter diamonds based on selected controls & report type specific logic
   const getFilteredData = () => {
     return diamonds.filter((d) => {
       if (companyFilter && d.companyId !== companyFilter) return false;
       if (workerFilter && d.assignedWorkerId !== workerFilter) return false;
       if (statusFilter && d.status !== statusFilter) return false;
-      if (fromDate && d.receivedDate < fromDate) return false;
-      if (toDate && d.receivedDate > toDate) return false;
+
+      const activeDate = isReturnDateMode ? getReturnDate(d) : normalizeDateStr(d.receivedDate);
+      if (fromDate && (!activeDate || activeDate < fromDate)) return false;
+      if (toDate && (!activeDate || activeDate > toDate)) return false;
 
       // Specific report pre-filters
       if (activeReportType === '2' && !d.receivedDate) return false;
@@ -159,7 +179,9 @@ const Reports = () => {
       }
       shapeSet.add(shape);
 
-      const dDate = d.receivedDate || 'Undated';
+      const dDate = isReturnDateMode
+        ? (getReturnDate(d) || 'Undated')
+        : (normalizeDateStr(d.receivedDate) || 'Undated');
       if (!dateMap[dDate]) {
         dateMap[dDate] = {
           date: dDate,
@@ -206,7 +228,7 @@ const Reports = () => {
       rows,
       grandTotal
     };
-  }, [reportData, statusFilter]);
+  }, [reportData, statusFilter, isReturnDateMode]);
 
   // Export Handlers
   const handleExportCSV = () => {
@@ -219,6 +241,7 @@ const Reports = () => {
       OriginalWeightCarat: d.weight,
       ActualWeightCarat: d.actualWeight || '',
       ReceivedDate: d.receivedDate,
+      ReturnDate: getReturnDate(d) || '',
       AssignedWorker: d.assignedWorkerName || 'Unassigned',
       Status: d.status,
       CompletedDate: d.completedDate || '',
@@ -242,7 +265,9 @@ const Reports = () => {
         generatedBy: user?.name || user?.username || 'Admin Manager',
         shapes: matrixData.shapes,
         rows: matrixData.rows,
-        grandTotal: matrixData.grandTotal
+        grandTotal: matrixData.grandTotal,
+        dateColumnLabel: isReturnDateMode ? 'Return Date' : 'Received Date',
+        statusLabel: statusFilter || 'All Active Stock'
       });
       return;
     }
@@ -256,6 +281,7 @@ const Reports = () => {
       OriginalWeightCarat: d.weight,
       ActualWeightCarat: d.actualWeight || '',
       ReceivedDate: d.receivedDate,
+      ReturnDate: getReturnDate(d) || '',
       AssignedWorker: d.assignedWorkerName || 'Unassigned',
       Status: d.status,
       CompletedDate: d.completedDate || '',
@@ -353,7 +379,9 @@ const Reports = () => {
           </div>
 
           <div className="col-12 col-sm-6 col-md-4 col-xl-2">
-            <label className="form-label font-heading fw-semibold small text-muted mb-1">From Date</label>
+            <label className="form-label font-heading fw-semibold small text-muted mb-1">
+              {isReturnDateMode ? 'From Date (Return)' : 'From Date'}
+            </label>
             <input
               type="date"
               className="form-control form-control-sm"
@@ -363,7 +391,9 @@ const Reports = () => {
           </div>
 
           <div className="col-12 col-sm-6 col-md-4 col-xl-2">
-            <label className="form-label font-heading fw-semibold small text-muted mb-1">To Date</label>
+            <label className="form-label font-heading fw-semibold small text-muted mb-1">
+              {isReturnDateMode ? 'To Date (Return)' : 'To Date'}
+            </label>
             <input
               type="date"
               className="form-control form-control-sm"
@@ -464,7 +494,7 @@ const Reports = () => {
             <span><strong>Total Weight:</strong> {matrixData.grandTotal.totalWeight.toFixed(3)} ct</span>
           </div>
           <div className="print-banner-filters">
-            <strong>Applied Filters:</strong> Company: {selectedCompany ? `${selectedCompany.name} (${selectedCompany.code})` : 'All Client Companies'} &nbsp;|&nbsp; Date Scope: {fromDate || 'Start'} to {toDate || 'Present'} &nbsp;|&nbsp; Status: All Active Stock
+            <strong>Applied Filters:</strong> Company: {selectedCompany ? `${selectedCompany.name} (${selectedCompany.code})` : 'All Client Companies'} &nbsp;|&nbsp; {isReturnDateMode ? 'Return Date' : 'Date Scope'}: {fromDate || 'Start'} to {toDate || 'Present'} &nbsp;|&nbsp; Status: {statusFilter || 'All Active Stock'}
           </div>
         </div>
 
@@ -565,8 +595,8 @@ const Reports = () => {
                       <th className="py-2.5 px-2 text-center text-uppercase fw-bold text-nowrap" style={{ width: '50px', color: '#475569', fontSize: '0.74rem', letterSpacing: '0.04em' }}>
                         Sr No
                       </th>
-                      <th className="py-2.5 px-3 text-uppercase fw-bold text-nowrap" style={{ width: '120px', color: '#475569', fontSize: '0.74rem', letterSpacing: '0.04em' }}>
-                        Date
+                      <th className="py-2.5 px-3 text-uppercase fw-bold text-nowrap" style={{ width: '125px', color: '#475569', fontSize: '0.74rem', letterSpacing: '0.04em' }}>
+                        {isReturnDateMode ? 'Return Date' : 'Received Date'}
                       </th>
                       <th className="text-center py-2.5 px-3 text-uppercase fw-bold text-nowrap" style={{ width: '95px', color: '#475569', fontSize: '0.74rem', letterSpacing: '0.04em' }}>
                         Total Pcs
@@ -673,7 +703,7 @@ const Reports = () => {
                                 <div className="card shadow-xs border p-3 bg-white rounded-3">
                                   <div className="d-flex justify-content-between align-items-center mb-2">
                                     <h6 className="fw-bold text-navy mb-0 small" style={{ color: '#0A192F' }}>
-                                      Diamond Barcode Entries for Date: {rowItem.date} ({rowItem.diamonds.length} stones)
+                                      Diamond Barcode Entries for {isReturnDateMode ? 'Return Date' : 'Received Date'}: {rowItem.date} ({rowItem.diamonds.length} stones)
                                     </h6>
                                     <span className="badge px-2.5 py-1 fw-bold" style={{ backgroundColor: '#FEF3C7', color: '#B45309', border: '1px solid #FCD34D' }}>
                                       Total: {rowItem.totalWeight.toFixed(3)} ct
@@ -690,6 +720,8 @@ const Reports = () => {
                                           <th>Shape</th>
                                           <th>Rough Weight</th>
                                           <th>Target Weight</th>
+                                          <th>Received Date</th>
+                                          <th>Return Date</th>
                                           <th>Worker</th>
                                           <th>Status</th>
                                         </tr>
@@ -708,6 +740,10 @@ const Reports = () => {
                                             </td>
                                             <td className="fw-semibold">{dia.weight} ct</td>
                                             <td className="text-muted">{dia.targetWeight ? `${dia.targetWeight} ct` : '-'}</td>
+                                            <td className="font-mono text-muted text-nowrap">{dia.receivedDate || '-'}</td>
+                                            <td className="font-mono fw-semibold text-nowrap" style={{ color: getReturnDate(dia) ? '#7C3AED' : '#94A3B8' }}>
+                                              {getReturnDate(dia) || '-'}
+                                            </td>
                                             <td>{dia.assignedWorkerName || <span className="text-muted italic">Unassigned</span>}</td>
                                             <td><Badge status={dia.status} /></td>
                                           </tr>
@@ -780,6 +816,7 @@ const Reports = () => {
                     <th>Original Weight</th>
                     <th>Actual Weight</th>
                     <th>Received Date</th>
+                    <th>Return Date</th>
                     <th>Assigned Artisan</th>
                     <th>Work Status</th>
                     <th>Completed Date</th>
@@ -788,7 +825,7 @@ const Reports = () => {
                 <tbody>
                   {paginatedReportData.length === 0 ? (
                     <tr>
-                      <td colSpan="11" className="text-center py-4 text-muted">
+                      <td colSpan="12" className="text-center py-4 text-muted">
                         No matching records found for this report configuration.
                       </td>
                     </tr>
@@ -810,12 +847,15 @@ const Reports = () => {
                         </td>
                         <td className="fw-semibold">{d.weight} ct</td>
                         <td>{d.actualWeight ? `${d.actualWeight} ct` : '-'}</td>
-                        <td>{d.receivedDate}</td>
+                        <td className="text-nowrap">{d.receivedDate || '-'}</td>
+                        <td className="text-nowrap fw-semibold" style={{ color: getReturnDate(d) ? '#7C3AED' : '#94A3B8' }}>
+                          {getReturnDate(d) || '-'}
+                        </td>
                         <td>{d.assignedWorkerName || <span className="text-muted italic">Unassigned</span>}</td>
                         <td>
                           <Badge status={d.status} />
                         </td>
-                        <td>{d.completedDate || '-'}</td>
+                        <td className="text-nowrap">{d.completedDate || '-'}</td>
                       </tr>
                     ))
                   )}
@@ -858,7 +898,7 @@ const Reports = () => {
                             {pendingCount > 0 ? `(${weighedDiamonds.length} polished pcs)` : '(All polished)'}
                           </small>
                         </td>
-                        <td colSpan="4"></td>
+                        <td colSpan="5"></td>
                       </tr>
                     </tfoot>
                   );

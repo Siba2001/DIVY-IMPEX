@@ -100,7 +100,7 @@ const CompanyDetails = () => {
 
   const workableDiamonds = companyDiamonds.filter((d) => d.status !== 'WORKER RETURN');
 
-  const totalReceived = workableDiamonds.length;
+  const totalReceived = companyDiamonds.length;
   const totalReceivedWeight = workableDiamonds.reduce((sum, d) => sum + getWeight(d), 0);
 
   const submittedDiamonds = workableDiamonds.filter((d) => d.status === 'RETURNED');
@@ -149,6 +149,7 @@ const CompanyDetails = () => {
     const effW = getActualOrOrigWeight(d);
 
     if (d.status === 'WORKER RETURN') {
+      dateWiseMap[dDate].received += 1;
       dateWiseMap[dDate].workerReturn += 1;
       return;
     }
