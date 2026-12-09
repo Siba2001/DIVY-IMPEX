@@ -98,8 +98,10 @@ const DiamondList = () => {
 
   return (
     <PrivateLayout title="Master Diamond Inventory">
-      {/* Filters Toolbar */}
-      <div className="card card-custom p-3 p-md-4 mb-4 shadow-sm">
+      {/* Sticky Filters Toolbar + Section Tabs Bar (Desktop/Tablet >= 768px) */}
+      <div className="diamond-sticky-toolbar mb-3">
+        {/* Filters Toolbar */}
+        <div className="card card-custom p-3 p-md-4 mb-3 shadow-sm">
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
           <div className="d-flex align-items-center flex-wrap gap-2">
             <h6 className="font-heading fw-bold text-navy mb-0 d-flex align-items-center" style={{ color: '#0A192F' }}>
@@ -225,116 +227,119 @@ const DiamondList = () => {
         </div>
       </div>
 
-      {/* Master Inventory Table */}
-      <div className="card card-custom p-3 p-sm-4 shadow-sm">
-        {/* Two Section Tabs Header */}
-        <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-3 pb-3 border-bottom">
-          <div className="d-flex align-items-center flex-wrap gap-2">
-            <button
-              type="button"
-              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                activeTab === 'factory'
-                  ? 'btn-navy text-white shadow-sm'
-                  : 'btn-outline-secondary border text-secondary bg-white'
-              }`}
-              style={{
-                backgroundColor: activeTab === 'factory' ? '#0A192F' : '#FFFFFF',
-                borderColor: activeTab === 'factory' ? '#0A192F' : '#E2E8F0',
-                fontSize: '0.85rem'
-              }}
-              onClick={() => {
-                setActiveTab('factory');
-                if (['RETURNED', 'WORKER RETURN'].includes(statusFilter)) setStatusFilter('');
-              }}
-            >
-              <Building2 size={16} className={`me-2 ${activeTab === 'factory' ? 'text-warning' : 'text-muted'}`} />
-              <span>On Stock Factory</span>
-              <span
-                className={`badge rounded-pill ms-2 font-mono ${
+        {/* Section Tabs Header */}
+        <div className="card card-custom px-3 py-2.5 px-sm-4 shadow-sm">
+          <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
+            <div className="d-flex align-items-center flex-wrap gap-2">
+              <button
+                type="button"
+                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
                   activeTab === 'factory'
-                    ? 'bg-warning text-dark'
-                    : 'bg-light text-secondary border'
+                    ? 'btn-navy text-white shadow-sm'
+                    : 'btn-outline-secondary border text-secondary bg-white'
                 }`}
-                style={{ fontSize: '0.75rem', fontWeight: 700 }}
+                style={{
+                  backgroundColor: activeTab === 'factory' ? '#0A192F' : '#FFFFFF',
+                  borderColor: activeTab === 'factory' ? '#0A192F' : '#E2E8F0',
+                  fontSize: '0.85rem'
+                }}
+                onClick={() => {
+                  setActiveTab('factory');
+                  if (['RETURNED', 'WORKER RETURN'].includes(statusFilter)) setStatusFilter('');
+                }}
               >
-                {factoryStockCount}
-              </span>
-            </button>
+                <Building2 size={16} className={`me-2 ${activeTab === 'factory' ? 'text-warning' : 'text-muted'}`} />
+                <span>On Stock Factory</span>
+                <span
+                  className={`badge rounded-pill ms-2 font-mono ${
+                    activeTab === 'factory'
+                      ? 'bg-warning text-dark'
+                      : 'bg-light text-secondary border'
+                  }`}
+                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
+                >
+                  {factoryStockCount}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                activeTab === 'returned'
-                  ? 'btn-navy text-white shadow-sm'
-                  : 'btn-outline-secondary border text-secondary bg-white'
-              }`}
-              style={{
-                backgroundColor: activeTab === 'returned' ? '#0A192F' : '#FFFFFF',
-                borderColor: activeTab === 'returned' ? '#0A192F' : '#E2E8F0',
-                fontSize: '0.85rem'
-              }}
-              onClick={() => {
-                setActiveTab('returned');
-                if (statusFilter && statusFilter !== 'RETURNED') setStatusFilter('');
-              }}
-            >
-              <Send size={15} className={`me-2 ${activeTab === 'returned' ? 'text-warning' : 'text-muted'}`} />
-              <span>Return to Company</span>
-              <span
-                className={`badge rounded-pill ms-2 font-mono ${
+              <button
+                type="button"
+                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
                   activeTab === 'returned'
-                    ? 'bg-warning text-dark'
-                    : 'bg-light text-secondary border'
+                    ? 'btn-navy text-white shadow-sm'
+                    : 'btn-outline-secondary border text-secondary bg-white'
                 }`}
-                style={{ fontSize: '0.75rem', fontWeight: 700 }}
+                style={{
+                  backgroundColor: activeTab === 'returned' ? '#0A192F' : '#FFFFFF',
+                  borderColor: activeTab === 'returned' ? '#0A192F' : '#E2E8F0',
+                  fontSize: '0.85rem'
+                }}
+                onClick={() => {
+                  setActiveTab('returned');
+                  if (statusFilter && statusFilter !== 'RETURNED') setStatusFilter('');
+                }}
               >
-                {returnedToCompanyCount}
-              </span>
-            </button>
+                <Send size={15} className={`me-2 ${activeTab === 'returned' ? 'text-warning' : 'text-muted'}`} />
+                <span>Return to Company</span>
+                <span
+                  className={`badge rounded-pill ms-2 font-mono ${
+                    activeTab === 'returned'
+                      ? 'bg-warning text-dark'
+                      : 'bg-light text-secondary border'
+                  }`}
+                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
+                >
+                  {returnedToCompanyCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
+                  activeTab === 'worker_return'
+                    ? 'btn-navy text-white shadow-sm'
+                    : 'btn-outline-secondary border text-secondary bg-white'
+                }`}
+                style={{
+                  backgroundColor: activeTab === 'worker_return' ? '#0A192F' : '#FFFFFF',
+                  borderColor: activeTab === 'worker_return' ? '#0A192F' : '#E2E8F0',
+                  fontSize: '0.85rem'
+                }}
+                onClick={() => {
+                  setActiveTab('worker_return');
+                  if (statusFilter && statusFilter !== 'WORKER RETURN') setStatusFilter('');
+                }}
+              >
+                <RotateCcw size={15} className={`me-2 ${activeTab === 'worker_return' ? 'text-warning' : 'text-muted'}`} />
+                <span>Worker Return</span>
+                <span
+                  className={`badge rounded-pill ms-2 font-mono ${
+                    activeTab === 'worker_return'
+                      ? 'bg-warning text-dark'
+                      : 'bg-light text-secondary border'
+                  }`}
+                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
+                >
+                  {workerReturnCount}
+                </span>
+              </button>
+            </div>
 
             <button
-              type="button"
-              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                activeTab === 'worker_return'
-                  ? 'btn-navy text-white shadow-sm'
-                  : 'btn-outline-secondary border text-secondary bg-white'
-              }`}
-              style={{
-                backgroundColor: activeTab === 'worker_return' ? '#0A192F' : '#FFFFFF',
-                borderColor: activeTab === 'worker_return' ? '#0A192F' : '#E2E8F0',
-                fontSize: '0.85rem'
-              }}
-              onClick={() => {
-                setActiveTab('worker_return');
-                if (statusFilter && statusFilter !== 'WORKER RETURN') setStatusFilter('');
-              }}
+              className="btn btn-navy-gold rounded-pill px-3 py-1.5 font-heading text-nowrap d-inline-flex align-items-center self-start"
+              style={{ fontSize: '0.8rem', gap: '6px' }}
+              onClick={() => navigate('/diamond-receiving')}
+              title="Receive New Diamonds"
             >
-              <RotateCcw size={15} className={`me-2 ${activeTab === 'worker_return' ? 'text-warning' : 'text-muted'}`} />
-              <span>Worker Return</span>
-              <span
-                className={`badge rounded-pill ms-2 font-mono ${
-                  activeTab === 'worker_return'
-                    ? 'bg-warning text-dark'
-                    : 'bg-light text-secondary border'
-                }`}
-                style={{ fontSize: '0.75rem', fontWeight: 700 }}
-              >
-                {workerReturnCount}
-              </span>
+              <Plus size={14} strokeWidth={2.5} style={{ color: '#D4AF37' }} />
+              <span>Receive New Diamonds</span>
             </button>
           </div>
-
-          <button
-            className="btn btn-navy-gold rounded-pill px-3 py-1.5 font-heading text-nowrap d-inline-flex align-items-center self-start"
-            style={{ fontSize: '0.8rem', gap: '6px' }}
-            onClick={() => navigate('/diamond-receiving')}
-            title="Receive New Diamonds"
-          >
-            <Plus size={14} strokeWidth={2.5} style={{ color: '#D4AF37' }} />
-            <span>Receive New Diamonds</span>
-          </button>
         </div>
+      </div>
 
+      {/* Master Inventory Table */}
+      <div className="card card-custom p-3 p-sm-4 shadow-sm">
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-start align-items-sm-center gap-2 mb-3">
           <div>
             <h6 className="font-heading fw-bold text-navy mb-0" style={{ color: '#0A192F' }}>

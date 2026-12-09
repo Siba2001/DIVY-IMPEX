@@ -587,7 +587,7 @@ const Reports = () => {
                 <small>Try selecting a different date range or company filter above.</small>
               </div>
             ) : (
-              <div className="table-responsive rounded-3 border bg-white shadow-xs">
+              <div className="table-responsive reports-sticky-table-wrap rounded-3 border bg-white shadow-xs">
                 <table className="table table-custom table-hover align-middle mb-0">
                   {/* Clean Modern Table Header */}
                   <thead style={{ backgroundColor: '#F8FAFC', borderBottom: '2px solid #E2E8F0' }}>
@@ -804,7 +804,7 @@ const Reports = () => {
           /* VIEW 2: ITEMIZED DIAMONDS AUDIT TABLE (Row-by-Row List) */
           /* ========================================================================= */
           <>
-            <div className="table-responsive rounded-3 border">
+            <div className="table-responsive reports-sticky-table-wrap rounded-3 border bg-white">
               <table className="table table-custom table-hover table-bordered align-middle mb-0">
                 <thead className="table-light">
                   <tr>
