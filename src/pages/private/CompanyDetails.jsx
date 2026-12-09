@@ -42,6 +42,9 @@ const CompanyDetails = () => {
   const [selectedDiamond, setSelectedDiamond] = useState(null);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
 
+  // Section Tabs: 'summary' (Date-Wise Batch Production Summary) | 'records' (Individual Diamond Records)
+  const [activeSection, setActiveSection] = useState('summary');
+
   // Pagination for Individual Diamond Records
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -411,11 +414,84 @@ const CompanyDetails = () => {
         )}
       </div>
 
-      {/* Date-Wise Summary Table */}
+      {/* Section Switcher Bar (Date-Wise Batch Production Summary vs Individual Diamond Records) */}
+      <div className="card card-custom px-3 py-2.5 px-sm-4 mb-3 shadow-sm">
+        <div className="d-flex flex-wrap align-items-center justify-content-between gap-2">
+          <div className="d-flex align-items-center flex-wrap gap-2">
+            <button
+              type="button"
+              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
+                activeSection === 'summary'
+                  ? 'btn-navy text-white shadow-sm'
+                  : 'btn-outline-secondary border text-secondary bg-white'
+              }`}
+              style={{
+                backgroundColor: activeSection === 'summary' ? '#0A192F' : '#FFFFFF',
+                borderColor: activeSection === 'summary' ? '#0A192F' : '#E2E8F0',
+                fontSize: '0.85rem'
+              }}
+              onClick={() => setActiveSection('summary')}
+            >
+              <Calendar size={16} className={`me-2 ${activeSection === 'summary' ? 'text-warning' : 'text-muted'}`} />
+              <span>Date-Wise Batch Production Summary</span>
+              <span
+                className={`badge rounded-pill ms-2 font-mono ${
+                  activeSection === 'summary'
+                    ? 'bg-warning text-dark'
+                    : 'bg-light text-secondary border'
+                }`}
+                style={{ fontSize: '0.75rem', fontWeight: 700 }}
+              >
+                {dateWiseSummary.length}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
+                activeSection === 'records'
+                  ? 'btn-navy text-white shadow-sm'
+                  : 'btn-outline-secondary border text-secondary bg-white'
+              }`}
+              style={{
+                backgroundColor: activeSection === 'records' ? '#0A192F' : '#FFFFFF',
+                borderColor: activeSection === 'records' ? '#0A192F' : '#E2E8F0',
+                fontSize: '0.85rem'
+              }}
+              onClick={() => setActiveSection('records')}
+            >
+              <Gem size={16} className={`me-2 ${activeSection === 'records' ? 'text-warning' : 'text-muted'}`} />
+              <span>Individual Diamond Records</span>
+              <span
+                className={`badge rounded-pill ms-2 font-mono ${
+                  activeSection === 'records'
+                    ? 'bg-warning text-dark'
+                    : 'bg-light text-secondary border'
+                }`}
+                style={{ fontSize: '0.75rem', fontWeight: 700 }}
+              >
+                {companyDiamonds.length}
+              </span>
+            </button>
+          </div>
+
+          <small className="text-muted font-mono d-none d-md-inline" style={{ fontSize: '0.78rem' }}>
+            {activeSection === 'summary'
+              ? `${dateWiseSummary.length} batch dates`
+              : `Showing ${totalCount} matching stones`}
+          </small>
+        </div>
+      </div>
+
+      {/* Section 1: Date-Wise Summary Table */}
+      {activeSection === 'summary' && (
       <div className="card card-custom p-3 p-md-4 mb-4 shadow-sm">
-        <h6 className="font-heading fw-bold text-navy mb-3 d-flex align-items-center" style={{ color: '#0A192F' }}>
-          <Calendar size={18} className="me-2 text-warning" /> Date-Wise Batch Production Summary
-        </h6>
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <h6 className="font-heading fw-bold text-navy mb-0 d-flex align-items-center" style={{ color: '#0A192F' }}>
+            <Calendar size={18} className="me-2 text-warning" /> Date-Wise Batch Production Summary
+          </h6>
+          <small className="text-muted">Click any date row to view its individual records</small>
+        </div>
         <div className="table-responsive">
           <table className="table table-custom table-sticky-first text-center align-middle mb-0">
             <thead>
@@ -438,7 +514,17 @@ const CompanyDetails = () => {
                 </tr>
               ) : (
                 dateWiseSummary.map((row) => (
-                  <tr key={row.date}>
+                  <tr
+                    key={row.date}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setFromDate(row.date);
+                      setToDate(row.date);
+                      setActiveSection('records');
+                      setCurrentPage(1);
+                    }}
+                    title={`Click to view ${row.date} individual diamond records`}
+                  >
                     <td className="text-start fw-bold text-navy text-nowrap" style={{ color: '#0A192F' }}>{row.date}</td>
                     <td className="fw-semibold text-center">{row.received}</td>
                     <td className="text-center"><span className="badge px-2.5 py-1.5 fw-bold" style={{ backgroundColor: '#EFF6FF', color: '#1D4ED8', border: '1px solid #BFDBFE' }}>{row.inFactory}</span></td>
@@ -455,8 +541,10 @@ const CompanyDetails = () => {
           </table>
         </div>
       </div>
+      )}
 
-      {/* Individual Diamond Records Table */}
+      {/* Section 2: Individual Diamond Records Table */}
+      {activeSection === 'records' && (
       <div className="card card-custom p-3 p-md-4 shadow-sm">
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
           <div className="d-flex align-items-center gap-2">
@@ -650,6 +738,7 @@ const CompanyDetails = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Diamond History Timeline Modal */}
       <DiamondTimelineModal
