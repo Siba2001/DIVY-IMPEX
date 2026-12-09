@@ -119,14 +119,14 @@ const WorkerDetails = () => {
 
   const completedList = totalAssignedList.filter((d) => COMPLETED_STATUSES.includes(d.status));
   const completed = completedList.length;
-  const completedWeight = completedList.reduce((sum, d) => sum + getActualOrRoughWeight(d), 0);
-  const completedRoughWeight = completedList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+  const completedWeight = completedList.reduce((sum, d) => sum + getRoughWeight(d), 0);
+  const completedPolishedWeight = completedList.reduce((sum, d) => sum + getActualOrRoughWeight(d), 0);
 
   const pendingList = totalAssignedList.filter((d) => PENDING_STATUSES.includes(d.status));
   const pending = pendingList.length;
   const pendingWeight = pendingList.reduce((sum, d) => sum + getRoughWeight(d), 0);
 
-  // Selected Date Daily Breakdown (Received on date vs Deposited on date + Completed/Pending)
+  // Selected Date Daily Breakdown (Received on date vs Deposited on date + Completed/Pending — all summed by Original Weight)
   const selectedDateStats = useMemo(() => {
     if (!selectedDate) return null;
     const workable = workerDiamonds.filter((d) => d.status !== 'WORKER RETURN');
@@ -143,10 +143,10 @@ const WorkerDetails = () => {
       receivedCount: receivedOnDate.length,
       receivedWeight: receivedOnDate.reduce((s, d) => s + getRoughWeight(d), 0),
       depositedCount: depositedOnDate.length,
-      depositedWeight: depositedOnDate.reduce((s, d) => s + getActualOrRoughWeight(d), 0),
-      depositedRoughWeight: depositedOnDate.reduce((s, d) => s + getRoughWeight(d), 0),
+      depositedWeight: depositedOnDate.reduce((s, d) => s + getRoughWeight(d), 0),
+      depositedPolishedWeight: depositedOnDate.reduce((s, d) => s + getActualOrRoughWeight(d), 0),
       completedCount: completedFromDateBatch.length,
-      completedWeight: completedFromDateBatch.reduce((s, d) => s + getActualOrRoughWeight(d), 0),
+      completedWeight: completedFromDateBatch.reduce((s, d) => s + getRoughWeight(d), 0),
       inProgressCount: inProgressFromDateBatch.length,
       inProgressWeight: inProgressFromDateBatch.reduce((s, d) => s + getRoughWeight(d), 0),
       pendingCount: pendingFromDateBatch.length,
@@ -154,7 +154,7 @@ const WorkerDetails = () => {
     };
   }, [workerDiamonds, selectedDate]);
 
-  // Date-Wise Summary Table (grouped across all Assigned & Deposit dates)
+  // Date-Wise Summary Table (grouped across all Assigned & Deposit dates — Original Weight totals)
   const dateWiseSummary = useMemo(() => {
     const map = {};
     const ensureRow = (dateKey) => {
@@ -165,10 +165,8 @@ const WorkerDetails = () => {
           receivedWeight: 0,
           deposited: 0,
           depositedWeight: 0,
-          depositedRoughWeight: 0,
           completed: 0,
           completedWeight: 0,
-          completedRoughWeight: 0,
           inProgress: 0,
           inProgressWeight: 0,
           pending: 0,
@@ -183,7 +181,6 @@ const WorkerDetails = () => {
       const aDate = getAssignedDate(d);
       const depDate = getDepositDate(d);
       const roughW = getRoughWeight(d);
-      const effW = getActualOrRoughWeight(d);
 
       if (aDate) {
         const matchesFrom = !fromDate || aDate >= fromDate;
@@ -194,8 +191,7 @@ const WorkerDetails = () => {
           row.receivedWeight += roughW;
           if (COMPLETED_STATUSES.includes(d.status)) {
             row.completed += 1;
-            row.completedWeight += effW;
-            row.completedRoughWeight += roughW;
+            row.completedWeight += roughW;
           } else if (IN_PROGRESS_STATUSES.includes(d.status)) {
             row.inProgress += 1;
             row.inProgressWeight += roughW;
@@ -212,8 +208,7 @@ const WorkerDetails = () => {
         if (matchesFrom && matchesTo) {
           const depRow = ensureRow(depDate);
           depRow.deposited += 1;
-          depRow.depositedWeight += effW;
-          depRow.depositedRoughWeight += roughW;
+          depRow.depositedWeight += roughW;
         }
       }
     });
@@ -388,10 +383,10 @@ const WorkerDetails = () => {
             value={completed}
             unit="pcs"
             weight={completedWeight}
-            weightLabel="Actual/Polished Wt"
+            weightLabel="Original Wt"
             icon={CheckCircle2}
             colorType="completed"
-            subtitle={`Rough: ${completedRoughWeight.toFixed(3)} ct`}
+            subtitle={`Polished: ${completedPolishedWeight.toFixed(3)} ct`}
           />
         </div>
         <div className="col-6 col-md-3">
@@ -557,7 +552,7 @@ const WorkerDetails = () => {
                     {selectedDateStats.depositedCount} <span className="fs-6 fw-normal" style={{ color: '#4338CA' }}>pcs</span>
                   </div>
                   <div className="small font-mono fw-bold" style={{ color: '#4338CA' }}>
-                    {selectedDateStats.depositedWeight.toFixed(3)} ct <span className="fw-normal">(Rough: {selectedDateStats.depositedRoughWeight.toFixed(3)} ct)</span>
+                    {selectedDateStats.depositedWeight.toFixed(3)} ct <span className="fw-normal">(Orig Wt • Polished: {selectedDateStats.depositedPolishedWeight.toFixed(3)} ct)</span>
                   </div>
                 </div>
               </div>
