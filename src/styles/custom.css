@@ -833,7 +833,10 @@ h6,
 
   .table-sticky-first thead th:first-child {
     background-color: #F8FAFC;
-    z-index: 6;
+    top: 0;
+    left: 0;
+    z-index: 15 !important;
+    box-shadow: 2px 0 6px -2px rgba(0, 0, 0, 0.1), inset 0 -2px 0 #E2E8F0;
   }
 
   .table-sticky-first tbody tr:hover td:first-child {
@@ -960,11 +963,15 @@ body {
     font-size: 0.82rem;
   }
 
-  /* Unpin sticky first column on desktop so table uses natural auto-layout */
-  .table-sticky-first th:first-child,
+  /* Unpin sticky first column on desktop for body cells while keeping thead th:first-child vertically sticky */
   .table-sticky-first td:first-child {
     position: static !important;
     box-shadow: none !important;
+  }
+
+  .table-sticky-first thead th:first-child {
+    left: auto;
+    box-shadow: inset 0 -2px 0 #E2E8F0;
   }
 }
 
@@ -1354,7 +1361,6 @@ body {
   body {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
-    color-adjust: exact !important;
   }
 
   .sidebar,
@@ -1947,4 +1953,25 @@ textarea:-ms-input-placeholder,
   z-index: 12;
   background-color: #F8FAFC !important;
   box-shadow: inset 0 -2px 0 #E2E8F0;
+}
+
+/* Global Sticky Table Headers Across All Modules (Screen Only) */
+@media screen {
+  .table-responsive:has(> table.table):not(td .table-responsive) {
+    max-height: 68vh;
+    overflow: auto;
+    position: relative;
+  }
+
+  .table-responsive:has(> table.table):not(td .table-responsive) > table.table > thead > tr > th {
+    position: sticky;
+    top: 0;
+    z-index: 12;
+    box-shadow: inset 0 -1px 0 var(--border-color);
+  }
+
+  .table-responsive:has(> table.table):not(td .table-responsive) > table.table-custom > thead > tr > th {
+    background-color: #F8FAFC;
+    box-shadow: inset 0 -2px 0 #E2E8F0;
+  }
 }
