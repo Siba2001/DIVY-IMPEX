@@ -98,8 +98,8 @@ const DiamondList = () => {
 
   return (
     <PrivateLayout title="Master Diamond Inventory">
-      {/* Sticky Filters Toolbar + Section Tabs Bar (Desktop/Tablet >= 768px) */}
-      <div className="diamond-sticky-toolbar mb-3">
+      {/* Filters Toolbar + Section Tabs Bar */}
+      <div className="mb-3">
         {/* Filters Toolbar */}
         <div className="card card-custom p-3 p-md-4 mb-3 shadow-sm">
         <div className="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2 mb-3">
@@ -131,7 +131,7 @@ const DiamondList = () => {
           </div>
         </div>
 
-        <div className="row g-2.5 g-md-3">
+        <div className="row g-2 g-md-3">
           <div className="col-xl-3 col-lg-4 col-md-6">
             <label className="form-label small fw-semibold text-muted mb-1">Search Barcode / Worker</label>
             <div className="position-relative">
@@ -228,101 +228,105 @@ const DiamondList = () => {
       </div>
 
         {/* Section Tabs Header */}
-        <div className="card card-custom px-3 py-2.5 px-sm-4 shadow-sm">
+        <div className="card card-custom p-3 px-sm-4 shadow-sm">
           <div className="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
             <div className="d-flex align-items-center flex-wrap gap-2">
-              <button
-                type="button"
-                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                  activeTab === 'factory'
-                    ? 'btn-navy text-white shadow-sm'
-                    : 'btn-outline-secondary border text-secondary bg-white'
-                }`}
-                style={{
-                  backgroundColor: activeTab === 'factory' ? '#0A192F' : '#FFFFFF',
-                  borderColor: activeTab === 'factory' ? '#0A192F' : '#E2E8F0',
-                  fontSize: '0.85rem'
-                }}
-                onClick={() => {
-                  setActiveTab('factory');
-                  if (['RETURNED', 'WORKER RETURN'].includes(statusFilter)) setStatusFilter('');
-                }}
-              >
-                <Building2 size={16} className={`me-2 ${activeTab === 'factory' ? 'text-warning' : 'text-muted'}`} />
-                <span>On Stock Factory</span>
-                <span
-                  className={`badge rounded-pill ms-2 font-mono ${
-                    activeTab === 'factory'
-                      ? 'bg-warning text-dark'
-                      : 'bg-light text-secondary border'
-                  }`}
-                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
-                >
-                  {factoryStockCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                  activeTab === 'returned'
-                    ? 'btn-navy text-white shadow-sm'
-                    : 'btn-outline-secondary border text-secondary bg-white'
-                }`}
-                style={{
-                  backgroundColor: activeTab === 'returned' ? '#0A192F' : '#FFFFFF',
-                  borderColor: activeTab === 'returned' ? '#0A192F' : '#E2E8F0',
-                  fontSize: '0.85rem'
-                }}
-                onClick={() => {
-                  setActiveTab('returned');
-                  if (statusFilter && statusFilter !== 'RETURNED') setStatusFilter('');
-                }}
-              >
-                <Send size={15} className={`me-2 ${activeTab === 'returned' ? 'text-warning' : 'text-muted'}`} />
-                <span>Return to Company</span>
-                <span
-                  className={`badge rounded-pill ms-2 font-mono ${
-                    activeTab === 'returned'
-                      ? 'bg-warning text-dark'
-                      : 'bg-light text-secondary border'
-                  }`}
-                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
-                >
-                  {returnedToCompanyCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className={`btn rounded-pill px-3.5 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
-                  activeTab === 'worker_return'
-                    ? 'btn-navy text-white shadow-sm'
-                    : 'btn-outline-secondary border text-secondary bg-white'
-                }`}
-                style={{
-                  backgroundColor: activeTab === 'worker_return' ? '#0A192F' : '#FFFFFF',
-                  borderColor: activeTab === 'worker_return' ? '#0A192F' : '#E2E8F0',
-                  fontSize: '0.85rem'
-                }}
-                onClick={() => {
-                  setActiveTab('worker_return');
-                  if (statusFilter && statusFilter !== 'WORKER RETURN') setStatusFilter('');
-                }}
-              >
-                <RotateCcw size={15} className={`me-2 ${activeTab === 'worker_return' ? 'text-warning' : 'text-muted'}`} />
-                <span>Worker Return</span>
-                <span
-                  className={`badge rounded-pill ms-2 font-mono ${
-                    activeTab === 'worker_return'
-                      ? 'bg-warning text-dark'
-                      : 'bg-light text-secondary border'
-                  }`}
-                  style={{ fontSize: '0.75rem', fontWeight: 700 }}
-                >
-                  {workerReturnCount}
-                </span>
-              </button>
+              {[
+                {
+                  key: 'factory',
+                  label: 'On Stock Factory',
+                  count: factoryStockCount,
+                  Icon: Building2,
+                  iconSize: 16,
+                  bg: '#EFF6FF',
+                  color: '#0A192F',
+                  border: '#BFDBFE',
+                  badgeBg: '#DBEAFE',
+                  badgeColor: '#1D4ED8',
+                  onSelect: () => {
+                    setActiveTab('factory');
+                    if (['RETURNED', 'WORKER RETURN'].includes(statusFilter)) setStatusFilter('');
+                  }
+                },
+                {
+                  key: 'returned',
+                  label: 'Return to Company',
+                  count: returnedToCompanyCount,
+                  Icon: Send,
+                  iconSize: 15,
+                  bg: '#F5F3FF',
+                  color: '#6D28D9',
+                  border: '#DDD6FE',
+                  badgeBg: '#EDE9FE',
+                  badgeColor: '#5B21B6',
+                  onSelect: () => {
+                    setActiveTab('returned');
+                    if (statusFilter && statusFilter !== 'RETURNED') setStatusFilter('');
+                  }
+                },
+                {
+                  key: 'worker_return',
+                  label: 'Worker Return',
+                  count: workerReturnCount,
+                  Icon: RotateCcw,
+                  iconSize: 15,
+                  bg: '#FFF7ED',
+                  color: '#C2410C',
+                  border: '#FED7AA',
+                  badgeBg: '#FFEDD5',
+                  badgeColor: '#9A3412',
+                  onSelect: () => {
+                    setActiveTab('worker_return');
+                    if (statusFilter && statusFilter !== 'WORKER RETURN') setStatusFilter('');
+                  }
+                }
+              ].map((tab) => {
+                const isActive = activeTab === tab.key;
+                const TabIcon = tab.Icon;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    className={`btn rounded-pill px-3 py-2 font-heading fw-bold d-inline-flex align-items-center transition-all ${
+                      isActive ? 'btn-navy-gold text-white' : 'border'
+                    }`}
+                    style={
+                      isActive
+                        ? {
+                            backgroundColor: '#0A192F',
+                            borderColor: '#D4AF37',
+                            boxShadow: '0 0 0 2px rgba(212, 175, 55, 0.35), 0 4px 12px rgba(10, 25, 47, 0.2)',
+                            fontSize: '0.85rem'
+                          }
+                        : {
+                            backgroundColor: tab.bg,
+                            color: tab.color,
+                            borderColor: tab.border,
+                            fontSize: '0.85rem'
+                          }
+                    }
+                    onClick={tab.onSelect}
+                  >
+                    <TabIcon
+                      size={tab.iconSize}
+                      className="me-2"
+                      style={{ color: isActive ? '#D4AF37' : tab.color }}
+                    />
+                    <span>{tab.label}</span>
+                    <span
+                      className="badge rounded-pill ms-2 font-mono"
+                      style={{
+                        backgroundColor: isActive ? '#D4AF37' : tab.badgeBg,
+                        color: isActive ? '#0A192F' : tab.badgeColor,
+                        fontSize: '0.75rem',
+                        fontWeight: 700
+                      }}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
 
             <button
