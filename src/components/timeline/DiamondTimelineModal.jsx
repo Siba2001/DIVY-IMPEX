@@ -57,7 +57,7 @@ const DiamondTimelineModal = ({ isOpen, onClose, diamond }) => {
 
     if (isOpen && diamond) {
       // 1. Instantly load available local or synthesized milestone history in 0ms!
-      const initialHistory = apiService.getLocalHistory(diamond.barcode || diamond.id, diamond);
+      const initialHistory = apiService.getLocalHistory(diamond.id || diamond.barcode, diamond);
       if (initialHistory && initialHistory.length > 0) {
         setHistory(initialHistory);
         setLoading(false);
@@ -67,7 +67,7 @@ const DiamondTimelineModal = ({ isOpen, onClose, diamond }) => {
 
       // 2. Background check with timeout protection (never hangs)
       apiService
-        .getDiamondHistory(diamond.barcode || diamond.id, diamond)
+        .getDiamondHistory(diamond.id || diamond.barcode, diamond)
         .then((res) => {
           if (isMounted && res && res.length > 0) {
             setHistory(res);

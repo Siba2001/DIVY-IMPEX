@@ -777,9 +777,12 @@ export const apiService = {
       : (diamondData.barcode ? String(diamondData.barcode).trim().toUpperCase() : '');
     const newBarcode = diamondData.barcode ? String(diamondData.barcode).trim().toUpperCase() : originalBarcode;
 
-    const index = diamonds.findIndex(
-      (d) => (id && d.id === id) || (originalBarcode && String(d.barcode).toUpperCase() === originalBarcode)
-    );
+    let index = -1;
+    if (id) {
+      index = diamonds.findIndex((d) => String(d.id) === String(id));
+    } else if (originalBarcode) {
+      index = diamonds.findIndex((d) => String(d.barcode).toUpperCase() === originalBarcode);
+    }
     if (index === -1) throw new Error('Diamond record not found');
 
     const target = diamonds[index];
@@ -815,13 +818,16 @@ export const apiService = {
 
     diamonds[index] = updated;
 
-    // If barcode was changed, update barcode reference in all past histories for this diamond
+    // If barcode was changed, update barcode reference ONLY in past histories belonging to this diamond
     if (originalBarcode && newBarcode && originalBarcode !== newBarcode) {
+      const sameBarcodeCount = diamonds.filter((d) => String(d.barcode || '').trim().toUpperCase() === originalBarcode).length;
       histories.forEach((h) => {
-        if (
-          (h.diamondId && h.diamondId === target.id) ||
-          (h.barcode && String(h.barcode).toUpperCase() === originalBarcode)
-        ) {
+        const hDId = h.diamondId ? String(h.diamondId) : '';
+        if (hDId) {
+          if (hDId === String(target.id)) {
+            h.barcode = newBarcode;
+          }
+        } else if (sameBarcodeCount <= 1 && h.barcode && String(h.barcode).toUpperCase() === originalBarcode) {
           h.barcode = newBarcode;
         }
       });
@@ -971,11 +977,13 @@ export const apiService = {
     };
   },
 
-  startWork: async ({ barcode, workerId }) => {
+  startWork: async ({ diamondId, barcode, workerId }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamonds.find((d) => d.barcode === barcode);
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => d.barcode === barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const { dateStr, timeStr } = getFormattedCurrentTime();
@@ -1001,16 +1009,18 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('startWork', { barcode, workerId });
+    fireGasBackground('startWork', { diamondId: diamond.id, barcode: diamond.barcode, workerId });
 
     return diamond;
   },
 
-  markWorkCompleted: async ({ barcode, workerName }) => {
+  markWorkCompleted: async ({ diamondId, barcode, workerName }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamonds.find((d) => d.barcode === barcode);
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => d.barcode === barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
@@ -1039,16 +1049,18 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('markWorkCompleted', { barcode, workerName });
+    fireGasBackground('markWorkCompleted', { diamondId: diamond.id, barcode: diamond.barcode, workerName });
 
     return diamond;
   },
 
-  depositDiamond: async ({ barcode, workerName }) => {
+  depositDiamond: async ({ diamondId, barcode, workerName }) => {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamonds.find((d) => d.barcode === barcode);
+    const diamond = diamondId
+      ? diamonds.find((d) => String(d.id) === String(diamondId))
+      : diamonds.find((d) => d.barcode === barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
@@ -1076,7 +1088,7 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('depositDiamond', { barcode, workerName });
+    fireGasBackground('depositDiamond', { diamondId: diamond.id, barcode: diamond.barcode, workerName });
 
     return diamond;
   },
@@ -1325,27 +1337,82 @@ export const apiService = {
       return { ...h, time: cleanTime };
     };
 
+    const toUtcDayMs = (dateVal) => {
+      if (!dateVal) return null;
+      const s = String(dateVal).trim();
+      const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (isoMatch) {
+        return Date.UTC(parseInt(isoMatch[1], 10), parseInt(isoMatch[2], 10) - 1, parseInt(isoMatch[3], 10));
+      }
+      const dt = new Date(s);
+      return !isNaN(dt.getTime()) ? Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate()) : null;
+    };
+
+    const filterHistoriesForDiamond = (historiesList, diamondsList, targetDiamond, cleanQueryStr) => {
+      const targetId = String(targetDiamond?.id || '').trim().toLowerCase();
+      const targetBarcode = String(targetDiamond?.barcode || '').trim().toLowerCase();
+
+      let windowStartMs = null;
+      let windowEndMs = null;
+      let hasDuplicateBarcode = false;
+
+      if (targetDiamond && targetBarcode) {
+        const sameBarcodeStones = diamondsList
+          .filter((d) => String(d.barcode || '').trim().toLowerCase() === targetBarcode)
+          .sort((a, b) => {
+            const da = toUtcDayMs(a.receivedDate) || 0;
+            const db = toUtcDayMs(b.receivedDate) || 0;
+            if (da !== db) return da - db;
+            return String(a.id || '').localeCompare(String(b.id || ''));
+          });
+
+        if (sameBarcodeStones.length > 1) {
+          hasDuplicateBarcode = true;
+          windowStartMs = toUtcDayMs(targetDiamond.receivedDate);
+          const idx = sameBarcodeStones.findIndex((d) => String(d.id || '').trim().toLowerCase() === targetId);
+          if (idx !== -1 && idx + 1 < sameBarcodeStones.length) {
+            windowEndMs = toUtcDayMs(sameBarcodeStones[idx + 1].receivedDate);
+          }
+        }
+      }
+
+      return historiesList
+        .filter((h) => {
+          const hDiamondId = String(h.diamondId || '').trim().toLowerCase();
+          const hBarcode = String(h.barcode || '').trim().toLowerCase();
+
+          // If target diamond ID is known and history row specifies a diamondId, require strict ID match
+          if (targetId && hDiamondId) {
+            return hDiamondId === targetId;
+          }
+
+          if (targetId && targetBarcode) {
+            if (hBarcode !== targetBarcode) return false;
+            // Legacy history row with blank diamondId: scope by this diamond's lifecycle date window when duplicates exist
+            if (hasDuplicateBarcode) {
+              const hDayMs = toUtcDayMs(h.date);
+              if (hDayMs !== null) {
+                if (windowStartMs !== null && hDayMs < windowStartMs) return false;
+                if (windowEndMs !== null && windowEndMs > (windowStartMs || 0) && hDayMs >= windowEndMs) return false;
+              }
+            }
+            return true;
+          }
+
+          return Boolean(cleanQueryStr && (hDiamondId === cleanQueryStr || hBarcode === cleanQueryStr));
+        })
+        .map(sanitizeHistoryItem)
+        .sort((a, b) => new Date(a.date + ' ' + (a.time || '')) - new Date(b.date + ' ' + (b.time || '')));
+    };
+
     const histories = getItem(STORAGE_KEYS.HISTORIES);
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const cleanQuery = String(diamondIdOrBarcode || '').trim().toLowerCase();
 
-    const diamond = diamondObj || diamonds.find(
-      (d) => String(d.id || '').toLowerCase() === cleanQuery || String(d.barcode || '').trim().toLowerCase() === cleanQuery
-    );
+    const diamond = diamondObj || diamonds.find((d) => String(d.id || '').toLowerCase() === cleanQuery)
+      || diamonds.find((d) => String(d.barcode || '').trim().toLowerCase() === cleanQuery);
 
-    const targetBarcode = String(diamond?.barcode || diamondIdOrBarcode || '').trim().toLowerCase();
-    const targetId = String(diamond?.id || '').trim().toLowerCase();
-
-    const localMatches = histories
-      .filter((h) => {
-        const hBarcode = String(h.barcode || '').trim().toLowerCase();
-        const hDiamondId = String(h.diamondId || '').trim().toLowerCase();
-        return (targetBarcode && hBarcode === targetBarcode) ||
-          (targetId && hDiamondId === targetId) ||
-          (cleanQuery && (hBarcode === cleanQuery || hDiamondId === cleanQuery));
-      })
-      .map(sanitizeHistoryItem)
-      .sort((a, b) => new Date(a.date + ' ' + (a.time || '')) - new Date(b.date + ' ' + (b.time || '')));
+    const localMatches = filterHistoriesForDiamond(histories, diamonds, diamond, cleanQuery);
 
     if (localMatches.length > 0) {
       return localMatches;
@@ -1367,9 +1434,23 @@ export const apiService = {
       return immediate;
     }
 
-    // 3. Quick bounded remote fetch (never hangs: 4.5 second hard timeout)
+    // 3. Quick bounded remote fetch (never hangs)
     try {
-      const remoteData = await callGas('getHistory', { diamondIdOrBarcode }, 'POST');
+      const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
+      const cleanQuery = String(diamondIdOrBarcode || '').trim().toLowerCase();
+      const targetDiamond = diamondObj || diamonds.find((d) => String(d.id || '').toLowerCase() === cleanQuery)
+        || diamonds.find((d) => String(d.barcode || '').trim().toLowerCase() === cleanQuery);
+
+      const remotePayload = targetDiamond
+        ? {
+            diamondIdOrBarcode: targetDiamond.id || diamondIdOrBarcode,
+            diamondId: targetDiamond.id || '',
+            barcode: targetDiamond.barcode || '',
+            receivedDate: targetDiamond.receivedDate || ''
+          }
+        : { diamondIdOrBarcode };
+
+      const remoteData = await callGas('getHistory', remotePayload, 'POST');
       if (Array.isArray(remoteData) && remoteData.length > 0) {
         const sanitizeHistoryItem = (h) => {
           if (!h) return h;
@@ -1395,7 +1476,9 @@ export const apiService = {
           if (!existingIds.has(rh.id)) existing.push(rh);
         });
         setItem(STORAGE_KEYS.HISTORIES, existing);
-        return sanitizedRemote;
+
+        // Re-run per-diamond isolation filter against the updated local store
+        return apiService.getLocalHistory(targetDiamond?.id || diamondIdOrBarcode, targetDiamond);
       }
     } catch (e) {
       console.warn('[DIVY Sync] Remote history quick-fetch notice:', e.message);

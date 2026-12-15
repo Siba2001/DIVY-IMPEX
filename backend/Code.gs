@@ -297,7 +297,7 @@ function handleReadAction_(action, params, authUser) {
 
     case 'getHistory':
       var query = (params && (params.diamondIdOrBarcode || params.query)) || '';
-      return getDiamondHistory(query);
+      return getDiamondHistory(query, params);
 
     case 'getUsers':
       if (!authUser || authUser.role !== 'admin') {
@@ -919,11 +919,19 @@ function updateDiamond(data) {
 
   var existingDiamonds = getTableData(SHEETS.DIAMONDS);
   var target = null;
-  for (var i = 0; i < existingDiamonds.length; i++) {
-    var d = existingDiamonds[i];
-    if ((id && String(d.id) === String(id)) || (originalBarcode && String(d.barcode).toUpperCase() === originalBarcode)) {
-      target = d;
-      break;
+  if (id) {
+    for (var i = 0; i < existingDiamonds.length; i++) {
+      if (String(existingDiamonds[i].id) === String(id)) {
+        target = existingDiamonds[i];
+        break;
+      }
+    }
+  } else if (originalBarcode) {
+    for (var j = 0; j < existingDiamonds.length; j++) {
+      if (String(existingDiamonds[j].barcode || '').trim().toUpperCase() === originalBarcode) {
+        target = existingDiamonds[j];
+        break;
+      }
     }
   }
 
@@ -976,10 +984,20 @@ function updateDiamond(data) {
         var bColIdx = histHeaders.indexOf('barcode');
         var dIdColIdx = histHeaders.indexOf('diamondId');
         if (bColIdx !== -1) {
+          var duplicateBarcodeCount = 0;
+          for (var dc = 0; dc < existingDiamonds.length; dc++) {
+            if (String(existingDiamonds[dc].barcode || '').trim().toUpperCase() === originalBarcode) {
+              duplicateBarcodeCount++;
+            }
+          }
           for (var h = 1; h < histValues.length; h++) {
             var rowBarcode = String(histValues[h][bColIdx]).replace(/^'/, '').toUpperCase();
-            var rowDId = dIdColIdx !== -1 ? String(histValues[h][dIdColIdx]) : '';
-            if (rowBarcode === originalBarcode || (rowDId && rowDId === String(target.id))) {
+            var rowDId = dIdColIdx !== -1 ? String(histValues[h][dIdColIdx] || '').trim() : '';
+            if (rowDId) {
+              if (rowDId === String(target.id)) {
+                histSheet.getRange(h + 1, bColIdx + 1).setValue("'" + newBarcode);
+              }
+            } else if (duplicateBarcodeCount <= 1 && rowBarcode === originalBarcode) {
               histSheet.getRange(h + 1, bColIdx + 1).setValue("'" + newBarcode);
             }
           }
@@ -1088,10 +1106,17 @@ function assertWorkerDiamondAccess_(diamondIdOrBarcode, authUser) {
   var target = null;
   var cleanQ = String(diamondIdOrBarcode || '').trim().toUpperCase();
   for (var i = 0; i < diamonds.length; i++) {
-    var d = diamonds[i];
-    if (String(d.id) === String(diamondIdOrBarcode) || String(d.barcode || '').trim().toUpperCase() === cleanQ) {
-      target = d;
+    if (String(diamonds[i].id) === String(diamondIdOrBarcode)) {
+      target = diamonds[i];
       break;
+    }
+  }
+  if (!target && cleanQ) {
+    for (var j = 0; j < diamonds.length; j++) {
+      if (String(diamonds[j].barcode || '').trim().toUpperCase() === cleanQ) {
+        target = diamonds[j];
+        break;
+      }
     }
   }
   if (!target) {
@@ -1223,7 +1248,7 @@ function verifyDiamond(data) {
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now() + '-2',
-    diamondId: '',
+    diamondId: data.diamondId ? String(data.diamondId) : '',
     barcode: barcode,
     action: 'Status changed to ' + newStatus,
     performedBy: verifiedBy,
@@ -1320,15 +1345,93 @@ function submitDiamondsToCompany(data) {
   }
 }
 
-function getDiamondHistory(query) {
-  var allHistories = getTableData(SHEETS.HISTORIES);
-  var cleanQuery = String(query).trim().toLowerCase();
+function parseDayMs_(val) {
+  if (!val) return null;
+  var s = String(val).trim();
+  var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    return Date.UTC(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10));
+  }
+  var dt = new Date(s);
+  return isNaN(dt.getTime()) ? null : Date.UTC(dt.getFullYear(), dt.getMonth(), dt.getDate());
+}
+
+function getDiamondHistory(query, params) {
+  var ss = getSpreadsheet();
+  var allHistories = getTableData(SHEETS.HISTORIES, ss);
+  var allDiamonds = getTableData(SHEETS.DIAMONDS, ss);
+  var cleanQuery = String(query || '').trim().toLowerCase();
+  var reqId = params && params.diamondId ? String(params.diamondId).trim().toLowerCase() : '';
+  var reqBarcode = params && params.barcode ? String(params.barcode).trim().toLowerCase() : '';
+
+  var targetDiamond = null;
+  var lookupId = reqId || cleanQuery;
+  for (var i = 0; i < allDiamonds.length; i++) {
+    if (String(allDiamonds[i].id || '').trim().toLowerCase() === lookupId) {
+      targetDiamond = allDiamonds[i];
+      break;
+    }
+  }
+  if (!targetDiamond && (reqBarcode || cleanQuery)) {
+    var lookupBc = reqBarcode || cleanQuery;
+    for (var j = 0; j < allDiamonds.length; j++) {
+      if (String(allDiamonds[j].barcode || '').trim().toLowerCase() === lookupBc) {
+        targetDiamond = allDiamonds[j];
+        break;
+      }
+    }
+  }
+
+  var targetId = targetDiamond ? String(targetDiamond.id || '').trim().toLowerCase() : reqId;
+  var targetBarcode = targetDiamond ? String(targetDiamond.barcode || '').trim().toLowerCase() : reqBarcode;
+
+  var windowStartMs = null;
+  var windowEndMs = null;
+  var hasDuplicateBarcode = false;
+
+  if (targetId && targetBarcode) {
+    var sameBarcode = allDiamonds.filter(function (d) {
+      return String(d.barcode || '').trim().toLowerCase() === targetBarcode;
+    }).sort(function (a, b) {
+      var da = parseDayMs_(a.receivedDate) || 0;
+      var db = parseDayMs_(b.receivedDate) || 0;
+      if (da !== db) return da - db;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+
+    if (sameBarcode.length > 1) {
+      hasDuplicateBarcode = true;
+      windowStartMs = parseDayMs_(targetDiamond.receivedDate);
+      for (var k = 0; k < sameBarcode.length; k++) {
+        if (String(sameBarcode[k].id || '').trim().toLowerCase() === targetId && k + 1 < sameBarcode.length) {
+          windowEndMs = parseDayMs_(sameBarcode[k + 1].receivedDate);
+          break;
+        }
+      }
+    }
+  }
 
   return allHistories.filter(function (h) {
-    return (
-      (h.barcode && String(h.barcode).toLowerCase() === cleanQuery) ||
-      (h.diamondId && String(h.diamondId).toLowerCase() === cleanQuery)
-    );
+    var hDiamondId = String(h.diamondId || '').trim().toLowerCase();
+    var hBarcode = String(h.barcode || '').trim().toLowerCase();
+
+    if (targetId && hDiamondId) {
+      return hDiamondId === targetId;
+    }
+
+    if (targetId && targetBarcode) {
+      if (hBarcode !== targetBarcode) return false;
+      if (hasDuplicateBarcode) {
+        var hDayMs = parseDayMs_(h.date);
+        if (hDayMs !== null) {
+          if (windowStartMs !== null && hDayMs < windowStartMs) return false;
+          if (windowEndMs !== null && windowEndMs > (windowStartMs || 0) && hDayMs >= windowEndMs) return false;
+        }
+      }
+      return true;
+    }
+
+    return Boolean(cleanQuery && (hBarcode === cleanQuery || hDiamondId === cleanQuery));
   });
 }
 
