@@ -37,7 +37,7 @@ const saveLocalCache = (companies, workers, diamonds, histories = []) => {
 };
 
 export const DiamondProvider = ({ children }) => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const initialCache = isAuthenticated
     ? getInitialLocalCache()
     : { companies: [], workers: [], diamonds: [], histories: [] };
@@ -234,9 +234,14 @@ export const DiamondProvider = ({ children }) => {
   };
 
   const updateDiamond = async (diamondData) => {
-    const updated = await apiService.updateDiamond(diamondData);
+    const updated = await apiService.updateDiamond({
+      ...diamondData,
+      updatedBy: diamondData.updatedBy || user?.name || user?.username || 'Admin Manager'
+    });
     setDiamonds((prev) => {
-      const list = prev.map((d) => (d.id === updated.id || d.barcode === updated.barcode ? updated : d));
+      const list = prev.map((d) =>
+        (updated.id ? String(d.id) === String(updated.id) : d.barcode === updated.barcode) ? updated : d
+      );
       saveLocalCache(companies, workers, list);
       return list;
     });

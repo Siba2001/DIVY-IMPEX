@@ -301,7 +301,7 @@ export const normalizeDiamond = (d) => {
     roughCutNo: formattedRough,
     serialNo: formattedSerial,
     batchTotalWeight: rawBatchWeight ? parseFloat(rawBatchWeight) : null,
-    targetWeight: parsedTarget && !isNaN(parsedTarget) && parsedTarget > 0 ? parsedTarget : (d.targetWeight || null),
+    targetWeight: parsedTarget !== null && !isNaN(parsedTarget) && parsedTarget >= 0 ? parsedTarget : (d.targetWeight !== null && d.targetWeight !== undefined && d.targetWeight !== '' ? d.targetWeight : null),
     dispatchedDate: cleanDispatchedDate || d.dispatchedDate || '',
     shape: shapeVal,
     barcode: cleanBarcode
@@ -787,6 +787,28 @@ export const apiService = {
 
     const target = diamonds[index];
 
+    const nextRoughCut = diamondData.roughCutNo !== undefined
+      ? String(diamondData.roughCutNo).trim().toUpperCase()
+      : String(target.roughCutNo || '').trim().toUpperCase();
+    const nextSerial = diamondData.serialNo !== undefined
+      ? String(diamondData.serialNo).trim().toUpperCase()
+      : String(target.serialNo || '').trim().toUpperCase();
+
+    const duplicate = diamonds.some(
+      (d) =>
+        String(d.id) !== String(target.id) &&
+        String(d.barcode || '').trim().toUpperCase() === newBarcode &&
+        String(d.roughCutNo || '').trim().toUpperCase() === nextRoughCut &&
+        String(d.serialNo || '').trim().toUpperCase() === nextSerial
+    );
+    if (duplicate) {
+      throw new Error(
+        `Diamond with Barcode "${newBarcode}"${nextRoughCut ? `, Rough/Cut #${nextRoughCut}` : ''}${nextSerial ? `, Sr #${nextSerial}` : ''} already exists! Edit prevented.`
+      );
+    }
+
+    const hasNumericValue = (val) => val !== '' && val !== null && val !== undefined && !isNaN(parseFloat(val));
+
     let compDetails = {};
     if (diamondData.companyId && diamondData.companyId !== target.companyId) {
       const comp = companies.find((c) => c.id === diamondData.companyId);
@@ -807,8 +829,8 @@ export const apiService = {
       ...(diamondData.serialNo !== undefined ? { serialNo: String(diamondData.serialNo).trim() } : {}),
       ...(diamondData.shape !== undefined ? { shape: String(diamondData.shape).trim(), size: String(diamondData.shape).trim() } : {}),
       ...(diamondData.weight !== undefined ? { weight: parseFloat(diamondData.weight) || 0 } : {}),
-      ...(diamondData.targetWeight !== undefined ? { targetWeight: diamondData.targetWeight ? parseFloat(diamondData.targetWeight) : null } : {}),
-      ...(diamondData.actualWeight !== undefined ? { actualWeight: diamondData.actualWeight ? parseFloat(diamondData.actualWeight) : null } : {}),
+      ...(diamondData.targetWeight !== undefined ? { targetWeight: hasNumericValue(diamondData.targetWeight) ? parseFloat(diamondData.targetWeight) : null } : {}),
+      ...(diamondData.actualWeight !== undefined ? { actualWeight: hasNumericValue(diamondData.actualWeight) ? parseFloat(diamondData.actualWeight) : null } : {}),
       ...(diamondData.perotick !== undefined ? { perotick: String(diamondData.perotick).trim().toUpperCase() } : {}),
       ...(diamondData.color !== undefined ? { color: String(diamondData.color).trim().toUpperCase(), diamondColor: String(diamondData.color).trim().toUpperCase() } : {}),
       ...(diamondData.diamondColor !== undefined && diamondData.color === undefined ? { color: String(diamondData.diamondColor).trim().toUpperCase(), diamondColor: String(diamondData.diamondColor).trim().toUpperCase() } : {}),
@@ -816,18 +838,25 @@ export const apiService = {
       ...(diamondData.status !== undefined ? { status: diamondData.status } : {})
     };
 
+    if (isRemoteApiEnabled()) {
+      await callGas('updateDiamond', { ...diamondData, originalBarcode, barcode: newBarcode }, 'POST');
+    }
+
+    const sameBarcodeCountBeforeEdit = originalBarcode
+      ? diamonds.filter((d) => String(d.barcode || '').trim().toUpperCase() === originalBarcode).length
+      : 0;
+
     diamonds[index] = updated;
 
-    // If barcode was changed, update barcode reference ONLY in past histories belonging to this diamond
+    // If barcode was changed, update barcode reference ONLY in past histories belonging to this diamond (no copying)
     if (originalBarcode && newBarcode && originalBarcode !== newBarcode) {
-      const sameBarcodeCount = diamonds.filter((d) => String(d.barcode || '').trim().toUpperCase() === originalBarcode).length;
       histories.forEach((h) => {
         const hDId = h.diamondId ? String(h.diamondId) : '';
         if (hDId) {
           if (hDId === String(target.id)) {
             h.barcode = newBarcode;
           }
-        } else if (sameBarcodeCount <= 1 && h.barcode && String(h.barcode).toUpperCase() === originalBarcode) {
+        } else if (sameBarcodeCountBeforeEdit <= 1 && h.barcode && String(h.barcode).toUpperCase() === originalBarcode) {
           h.barcode = newBarcode;
         }
       });
@@ -838,6 +867,11 @@ export const apiService = {
         ? `Barcode corrected: ${originalBarcode} -> ${newBarcode}. `
         : '';
 
+    const companyNote =
+      compDetails.companyName && compDetails.companyName !== target.companyName
+        ? `Company changed: ${target.companyName || '-'} -> ${compDetails.companyName}. `
+        : '';
+
     histories.unshift({
       id: `hist-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
       diamondId: target.id,
@@ -846,7 +880,7 @@ export const apiService = {
       performedBy: diamondData.updatedBy || 'Admin Manager',
       date: dateStr,
       time: timeStr,
-      remarks: `${barcodeNote}Diamond specs corrected: ${diamondData.editReason || 'Typo correction'}`
+      remarks: `${barcodeNote}${companyNote}Diamond specs corrected: ${diamondData.editReason || 'Typo correction'}`
     });
 
     setItem(STORAGE_KEYS.DIAMONDS, diamonds);
@@ -856,8 +890,6 @@ export const apiService = {
       cachedInitialData.diamonds = diamonds;
       cachedInitialData.histories = histories;
     }
-
-    fireGasBackground('updateDiamond', { ...diamondData, originalBarcode, barcode: newBarcode });
 
     return updated;
   },

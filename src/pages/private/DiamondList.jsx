@@ -5,10 +5,13 @@ import Badge from '../../components/common/Badge';
 import DiamondTimelineModal from '../../components/timeline/DiamondTimelineModal';
 import EditDiamondModal from '../../components/modals/EditDiamondModal';
 import { useDiamonds } from '../../context/DiamondContext';
+import { useAuth } from '../../context/AuthContext';
 import { Gem, Search, Filter, Eye, ArrowRight, RefreshCw, CheckCircle2, Plus, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Building2, Send, Edit, RotateCcw } from 'lucide-react';
 
 const DiamondList = () => {
   const { diamonds, companies, workers, updateDiamond } = useDiamonds();
+  const { user } = useAuth();
+  const canEditDiamonds = ['admin', 'supervisor'].includes(String(user?.role || '').toLowerCase());
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
@@ -468,8 +471,12 @@ const DiamondList = () => {
                     </td>
                     <td className="small">{d.shape || d.size || '-'}</td>
                     <td className="fw-semibold font-mono">{d.weight} ct</td>
-                    <td className="small font-mono text-primary fw-semibold">{d.targetWeight ? `${d.targetWeight} ct` : '-'}</td>
-                    <td className="small font-mono">{d.actualWeight ? `${d.actualWeight} ct` : '-'}</td>
+                    <td className="small font-mono text-primary fw-semibold">
+                      {d.targetWeight !== null && d.targetWeight !== undefined && d.targetWeight !== '' ? `${d.targetWeight} ct` : '-'}
+                    </td>
+                    <td className="small font-mono">
+                      {d.actualWeight !== null && d.actualWeight !== undefined && d.actualWeight !== '' ? `${d.actualWeight} ct` : '-'}
+                    </td>
                     <td className="small text-muted">{d.receivedDate}</td>
                     <td>
                       {d.assignedWorkerName ? (
@@ -483,8 +490,8 @@ const DiamondList = () => {
                     </td>
                     <td className="text-end text-nowrap">
                       <div className="d-flex justify-content-end align-items-center gap-2">
-                        {/* Edit Details Action (Only for diamonds not returned to company) */}
-                        {!['RETURNED', 'WORKER RETURN'].includes(d.status) && (
+                        {/* Edit Details Action (Admin/Supervisor only, and not for diamonds returned to company or worker return) */}
+                        {canEditDiamonds && !['RETURNED', 'WORKER RETURN'].includes(d.status) && (
                           <button
                             type="button"
                             className="btn btn-compact-sm btn-outline-secondary rounded-pill d-inline-flex align-items-center"

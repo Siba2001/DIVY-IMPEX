@@ -629,7 +629,7 @@ function updateRowInSheet(sheetName, idField, idValue, updateObj) {
   var headers = values[0];
 
   if (sheetName === SHEETS.DIAMONDS && updateObj) {
-    ['dispatchedDate', 'challanNo'].forEach(function (colName) {
+    ['roughCutNo', 'serialNo', 'shape', 'size', 'targetWeight', 'actualWeight', 'perotick', 'color', 'dispatchedDate', 'challanNo'].forEach(function (colName) {
       if (updateObj[colName] !== undefined && headers.indexOf(colName) === -1) {
         sheet.getRange(1, headers.length + 1).setValue(colName);
         headers.push(colName);
@@ -654,7 +654,7 @@ function updateRowInSheet(sheetName, idField, idValue, updateObj) {
   for (var j = 0; j < headers.length; j++) {
     var key = headers[j];
     if (updateObj[key] !== undefined) {
-      sheet.getRange(targetRowIdx, j + 1).setValue(updateObj[key]);
+      sheet.getRange(targetRowIdx, j + 1).setValue(sanitizeCell(updateObj[key], key));
     }
   }
 
@@ -937,8 +937,32 @@ function updateDiamond(data) {
 
   if (!target) throw new Error('Diamond record not found');
 
+  var nextRoughCut = (data.roughCutNo !== undefined
+    ? String(data.roughCutNo)
+    : String(target.roughCutNo || '')).trim().toUpperCase();
+  var nextSerial = (data.serialNo !== undefined
+    ? String(data.serialNo)
+    : String(target.serialNo || '')).trim().toUpperCase();
+
+  for (var dIdx = 0; dIdx < existingDiamonds.length; dIdx++) {
+    var ex = existingDiamonds[dIdx];
+    if (String(ex.id) === String(target.id)) continue;
+    var exBc = String(ex.barcode || '').replace(/^'/, '').trim().toUpperCase();
+    var exRc = String(ex.roughCutNo || '').replace(/^'/, '').trim().toUpperCase();
+    var exSr = String(ex.serialNo || '').replace(/^'/, '').trim().toUpperCase();
+    if (exBc === newBarcode && exRc === nextRoughCut && exSr === nextSerial) {
+      throw new Error(
+        'Diamond with Barcode "' + newBarcode + '"' +
+        (nextRoughCut ? ', Rough/Cut #' + nextRoughCut : '') +
+        (nextSerial ? ', Sr #' + nextSerial : '') +
+        ' already exists! Edit prevented.'
+      );
+    }
+  }
+
   var updateObj = {};
-  if (newBarcode && newBarcode !== target.barcode) {
+  var targetCleanBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase();
+  if (newBarcode && newBarcode !== targetCleanBarcode) {
     updateObj.barcode = "'" + newBarcode;
   }
   if (data.roughCutNo !== undefined) updateObj.roughCutNo = String(data.roughCutNo).trim();
@@ -948,8 +972,14 @@ function updateDiamond(data) {
     updateObj.size = updateObj.shape;
   }
   if (data.weight !== undefined) updateObj.weight = parseFloat(data.weight) || 0;
-  if (data.targetWeight !== undefined) updateObj.targetWeight = data.targetWeight ? (parseFloat(data.targetWeight) || '') : '';
-  if (data.actualWeight !== undefined) updateObj.actualWeight = data.actualWeight ? (parseFloat(data.actualWeight) || '') : '';
+  if (data.targetWeight !== undefined) {
+    var parsedTW = parseFloat(data.targetWeight);
+    updateObj.targetWeight = (data.targetWeight !== '' && data.targetWeight !== null && !isNaN(parsedTW)) ? parsedTW : '';
+  }
+  if (data.actualWeight !== undefined) {
+    var parsedAW = parseFloat(data.actualWeight);
+    updateObj.actualWeight = (data.actualWeight !== '' && data.actualWeight !== null && !isNaN(parsedAW)) ? parsedAW : '';
+  }
   if (data.perotick !== undefined) updateObj.perotick = String(data.perotick).trim().toUpperCase();
   if (data.color !== undefined) updateObj.color = String(data.color).trim().toUpperCase();
   if (data.diamondColor !== undefined && updateObj.color === undefined) updateObj.color = String(data.diamondColor).trim().toUpperCase();
@@ -1011,6 +1041,9 @@ function updateDiamond(data) {
   var barcodeNote = (newBarcode && originalBarcode && newBarcode !== originalBarcode)
     ? 'Barcode corrected: ' + originalBarcode + ' -> ' + newBarcode + '. '
     : '';
+  var companyNote = (updateObj.companyName && updateObj.companyName !== target.companyName)
+    ? 'Company changed: ' + (target.companyName || '-') + ' -> ' + updateObj.companyName + '. '
+    : '';
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
@@ -1020,10 +1053,12 @@ function updateDiamond(data) {
     performedBy: data.updatedBy || 'Admin Manager',
     date: timeInfo.dateStr,
     time: timeInfo.timeStr,
-    remarks: barcodeNote + 'Diamond specs updated: ' + (data.editReason || 'Correction of entry typo')
+    remarks: barcodeNote + companyNote + 'Diamond specs updated: ' + (data.editReason || 'Correction of entry typo')
   });
 
-  return Object.assign({}, target, updateObj);
+  var result = Object.assign({}, target, updateObj);
+  result.barcode = newBarcode || String(target.barcode || '').replace(/^'/, '');
+  return result;
 }
 
 function assignDiamond(data) {

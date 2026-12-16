@@ -70,24 +70,22 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
 
     const cleanBarcode = String(formData.barcode || '').trim().toUpperCase();
     const cleanRoughCut = String(formData.roughCutNo || '').trim().toUpperCase();
+    const cleanSerial = String(formData.serialNo || '').trim().toUpperCase();
     if (!cleanBarcode) {
       errs.barcode = 'Barcode number is required';
     } else {
-      // Check for duplicate barcode AND roughCutNo combination in other diamond records
-      const originalBarcode = String(diamond.barcode || '').trim().toUpperCase();
-      const originalRoughCut = String(diamond.roughCutNo || '').trim().toUpperCase();
-      if (cleanBarcode !== originalBarcode || cleanRoughCut !== originalRoughCut) {
-        const duplicate = allDiamonds.some(
-          (d) =>
-            d.id !== diamond.id &&
-            String(d.barcode || '').trim().toUpperCase() === cleanBarcode &&
-            String(d.roughCutNo || '').trim().toUpperCase() === cleanRoughCut
-        );
-        if (duplicate) {
-          errs.barcode = cleanRoughCut
-            ? `Diamond with Barcode "${cleanBarcode}" and Rough/Cut #${formData.roughCutNo} already exists!`
-            : `Diamond with Barcode "${cleanBarcode}" already exists!`;
-        }
+      // Prevent editing if another diamond has identical Barcode + Rough/Cut No + Serial No
+      const duplicate = allDiamonds.some(
+        (d) =>
+          String(d.id) !== String(diamond.id) &&
+          String(d.barcode || '').trim().toUpperCase() === cleanBarcode &&
+          String(d.roughCutNo || '').trim().toUpperCase() === cleanRoughCut &&
+          String(d.serialNo || '').trim().toUpperCase() === cleanSerial
+      );
+      if (duplicate) {
+        const roughLabel = cleanRoughCut ? `, Rough/Cut #${String(formData.roughCutNo).trim()}` : '';
+        const srLabel = cleanSerial ? `, Sr #${String(formData.serialNo).trim()}` : '';
+        errs.barcode = `Diamond with Barcode "${cleanBarcode}"${roughLabel}${srLabel} already exists! Edit prevented.`;
       }
     }
 
@@ -122,6 +120,9 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
     e.preventDefault();
     if (!validate()) return;
 
+    const hasTargetWt = formData.targetWeight !== '' && formData.targetWeight !== null && formData.targetWeight !== undefined;
+    const hasActualWt = formData.actualWeight !== '' && formData.actualWeight !== null && formData.actualWeight !== undefined;
+
     setIsSubmitting(true);
     try {
       await onSave({
@@ -133,8 +134,8 @@ const EditDiamondModal = ({ isOpen, onClose, diamond, onSave, companies = [], al
         companyId: formData.companyId,
         shape: formData.shape,
         weight: parseFloat(formData.weight),
-        targetWeight: formData.targetWeight ? parseFloat(formData.targetWeight) : null,
-        actualWeight: formData.actualWeight ? parseFloat(formData.actualWeight) : null,
+        targetWeight: hasTargetWt ? parseFloat(formData.targetWeight) : null,
+        actualWeight: hasActualWt ? parseFloat(formData.actualWeight) : null,
         perotick: formData.perotick ? String(formData.perotick).trim().toUpperCase() : '',
         color: formData.color ? String(formData.color).trim().toUpperCase() : '',
         status: diamond.status,
