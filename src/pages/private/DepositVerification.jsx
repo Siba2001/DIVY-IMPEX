@@ -23,9 +23,19 @@ const DepositVerification = () => {
 
   const [inputBarcode, setInputBarcode] = useState(searchParams.get('barcode') || '');
   const [scannedDiamond, setScannedDiamond] = useState(() => {
-    const q = searchParams.get('barcode');
-    if (q) {
-      const found = diamonds.find((d) => String(d.barcode || '').toLowerCase() === q.toLowerCase());
+    const qId = searchParams.get('diamondId');
+    const qBc = searchParams.get('barcode');
+    if (diamonds && diamonds.length > 0) {
+      const found = qId
+        ? diamonds.find((d) => String(d.id) === String(qId))
+        : (qBc
+            ? (diamonds.find(
+                (d) =>
+                  String(d.barcode || '').toLowerCase() === qBc.toLowerCase() &&
+                  (d.assignedWorkerId || (d.assignedWorkerName && d.assignedWorkerName.toLowerCase() !== 'unassigned')) &&
+                  !['RECEIVED', 'COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(d.status)
+              ) || diamonds.find((d) => String(d.barcode || '').toLowerCase() === qBc.toLowerCase()))
+            : null);
       if (
         found &&
         (found.assignedWorkerId || (found.assignedWorkerName && found.assignedWorkerName.toLowerCase() !== 'unassigned')) &&
@@ -36,6 +46,7 @@ const DepositVerification = () => {
     }
     return null;
   });
+  const appliedQueryRef = useRef(false);
 
   const [targetWeightInput, setTargetWeightInput] = useState(() =>
     scannedDiamond?.targetWeight ? String(scannedDiamond.targetWeight) : ''
@@ -58,11 +69,41 @@ const DepositVerification = () => {
   const [showReturnConfirm, setShowReturnConfirm] = useState(false);
   const [returnRemarks, setReturnRemarks] = useState('');
   const [isReturning, setIsReturning] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [queueStatusFilter, setQueueStatusFilter] = useState('PENDING');
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchWrapperRef = useRef(null);
+
+  // Populate scannedDiamond from ?diamondId / ?barcode once diamonds load asynchronously
+  useEffect(() => {
+    if (appliedQueryRef.current || !diamonds || diamonds.length === 0) return;
+    const qId = searchParams.get('diamondId');
+    const qBc = searchParams.get('barcode');
+    if (!qId && !qBc) {
+      appliedQueryRef.current = true;
+      return;
+    }
+    const found = qId
+      ? diamonds.find((d) => String(d.id) === String(qId))
+      : (diamonds.find(
+          (d) =>
+            String(d.barcode || '').toLowerCase() === qBc.toLowerCase() &&
+            (d.assignedWorkerId || (d.assignedWorkerName && d.assignedWorkerName.toLowerCase() !== 'unassigned')) &&
+            !['RECEIVED', 'COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(d.status)
+        ) || diamonds.find((d) => String(d.barcode || '').toLowerCase() === qBc.toLowerCase()));
+    if (
+      found &&
+      (found.assignedWorkerId || (found.assignedWorkerName && found.assignedWorkerName.toLowerCase() !== 'unassigned')) &&
+      !['RECEIVED', 'COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(found.status)
+    ) {
+      setInputBarcode(found.barcode || '');
+      setScannedDiamond(found);
+      populateInspectionWeights(found);
+    }
+    appliedQueryRef.current = true;
+  }, [diamonds, searchParams]);
 
   // Close suggestions on outside click
   useEffect(() => {
@@ -200,7 +241,9 @@ const DepositVerification = () => {
   const isMajorWeightMismatch = actW <= 0 || actW > origW || percentLoss > 10;
 
   const handleConfirmVerification = async (isApproved) => {
-    if (!scannedDiamond) return;
+    if (!scannedDiamond || isSubmitting || isReturning) return;
+    setError('');
+    setSuccessMsg('');
     const rawActual = actualWeight !== '' ? parseFloat(actualWeight) : NaN;
     const rawTarget = targetWeightInput !== '' ? parseFloat(targetWeightInput) : NaN;
     const resolvedActual = !isNaN(rawActual) && rawActual > 0 ? rawActual : rawTarget;
@@ -210,11 +253,14 @@ const DepositVerification = () => {
       return;
     }
 
+    setIsSubmitting(true);
     try {
       await verifyDiamond({
         diamondId: scannedDiamond.id,
         barcode: scannedDiamond.barcode,
-        targetWeight: !isNaN(rawTarget) && rawTarget > 0 ? rawTarget : undefined,
+        roughCutNo: scannedDiamond.roughCutNo,
+        serialNo: scannedDiamond.serialNo,
+        targetWeight: !isNaN(rawTarget) && rawTarget >= 0 ? rawTarget : undefined,
         actualWeight: resolvedActual,
         isApproved,
         verifiedBy: user?.name || 'QC Supervisor',
@@ -235,11 +281,13 @@ const DepositVerification = () => {
       setReturnRemarks('');
     } catch (err) {
       setError(err.message || 'Verification failed.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleConfirmWorkerReturn = async () => {
-    if (!scannedDiamond) return;
+    if (!scannedDiamond || isSubmitting || isReturning) return;
     setIsReturning(true);
     setError('');
     try {
@@ -247,6 +295,8 @@ const DepositVerification = () => {
       await returnUnworkableDiamond({
         diamondId: scannedDiamond.id,
         barcode: scannedDiamond.barcode,
+        roughCutNo: scannedDiamond.roughCutNo,
+        serialNo: scannedDiamond.serialNo,
         returnedBy: user?.name || 'QC Supervisor',
         remarks: reason
       });
@@ -256,6 +306,7 @@ const DepositVerification = () => {
       );
       setScannedDiamond(null);
       setInputBarcode('');
+      setTargetWeightInput('');
       setActualWeight('');
       setVerificationRemarks('');
       setReturnRemarks('');
@@ -322,7 +373,11 @@ const DepositVerification = () => {
                       setShowSuggestions(true);
                       if (!val.trim()) {
                         setScannedDiamond(null);
+                        setTargetWeightInput('');
                         setActualWeight('');
+                        setVerificationRemarks('');
+                        setShowReturnConfirm(false);
+                        setReturnRemarks('');
                         setError('');
                         setSuccessMsg('');
                       }
@@ -346,7 +401,11 @@ const DepositVerification = () => {
                       onClick={() => {
                         setInputBarcode('');
                         setScannedDiamond(null);
+                        setTargetWeightInput('');
                         setActualWeight('');
+                        setVerificationRemarks('');
+                        setShowReturnConfirm(false);
+                        setReturnRemarks('');
                         setError('');
                         setSuccessMsg('');
                         setShowSuggestions(false);
@@ -658,9 +717,10 @@ const DepositVerification = () => {
                       className="btn btn-success w-100 py-2 px-2.5 font-heading fw-bold shadow-sm d-inline-flex align-items-center justify-content-center text-nowrap"
                       style={{ fontSize: '0.84rem' }}
                       onClick={() => handleConfirmVerification(true)}
+                      disabled={isSubmitting || isReturning}
                     >
                       <CheckCircle2 size={16} className="me-1.5 flex-shrink-0" />
-                      <span>Confirm COMPLETED</span>
+                      <span>{isSubmitting ? 'Saving...' : 'Confirm COMPLETED'}</span>
                     </button>
                   </div>
                   <div className="col-12 col-sm-4">
@@ -669,9 +729,10 @@ const DepositVerification = () => {
                       className="btn btn-outline-danger w-100 py-2 px-2.5 font-heading fw-bold d-inline-flex align-items-center justify-content-center text-nowrap"
                       style={{ fontSize: '0.84rem' }}
                       onClick={() => handleConfirmVerification(false)}
+                      disabled={isSubmitting || isReturning}
                     >
                       <XCircle size={16} className="me-1.5 flex-shrink-0" />
-                      <span>Send for REWORK</span>
+                      <span>{isSubmitting ? 'Saving...' : 'Send for REWORK'}</span>
                     </button>
                   </div>
                   <div className="col-12 col-sm-4">

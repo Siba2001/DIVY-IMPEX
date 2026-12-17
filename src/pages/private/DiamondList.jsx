@@ -527,7 +527,9 @@ const DiamondList = () => {
                         {d.status === 'RECEIVED' && (
                           <button
                             className="btn btn-compact-sm btn-gold rounded-pill ms-1"
-                            onClick={() => navigate(`/assignment?barcode=${d.barcode}`)}
+                            onClick={() =>
+                              navigate(`/assignment?diamondId=${encodeURIComponent(d.id)}&barcode=${encodeURIComponent(d.barcode)}`)
+                            }
                           >
                             Assign Worker
                           </button>
@@ -535,7 +537,9 @@ const DiamondList = () => {
                         {d.status === 'DEPOSITED' && (
                           <button
                             className="btn btn-compact-sm btn-success rounded-pill ms-1"
-                            onClick={() => navigate(`/deposit?barcode=${d.barcode}`)}
+                            onClick={() =>
+                              navigate(`/deposit?diamondId=${encodeURIComponent(d.id)}&barcode=${encodeURIComponent(d.barcode)}`)
+                            }
                           >
                             Verify Deposit
                           </button>

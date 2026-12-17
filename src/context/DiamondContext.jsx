@@ -36,6 +36,11 @@ const saveLocalCache = (companies, workers, diamonds, histories = []) => {
   } catch (e) { }
 };
 
+const getLocalIsoDate = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
 export const DiamondProvider = ({ children }) => {
   const { isAuthenticated, user } = useAuth();
   const initialCache = isAuthenticated
@@ -253,7 +258,9 @@ export const DiamondProvider = ({ children }) => {
     const res = await apiService.assignDiamond({ diamondId, barcode, workerId, assignedBy });
     setDiamonds((prev) => {
       const updated = prev.map((d) =>
-        (diamondId ? d.id === diamondId : d.barcode === barcode) ? { ...d, ...res } : d
+        (diamondId ? String(d.id) === String(diamondId) : String(d.barcode || '').trim().toUpperCase() === String(barcode || '').trim().toUpperCase())
+          ? { ...d, ...res }
+          : d
       );
       saveLocalCache(companies, workers, updated);
       return updated;
@@ -266,6 +273,7 @@ export const DiamondProvider = ({ children }) => {
     const res = await apiService.assignDiamondsBatch({ diamondIds, barcodes, workerId, assignedBy });
     const idSet = new Set((diamondIds || []).map(String));
     const barcodeSet = new Set((barcodes || []).map((b) => String(b).trim().toUpperCase()));
+    const assignedIsoDate = getLocalIsoDate();
 
     setDiamonds((prev) => {
       const updated = prev.map((d) => {
@@ -278,7 +286,7 @@ export const DiamondProvider = ({ children }) => {
               ...d,
               assignedWorkerId: workerId,
               assignedWorkerName: res.workerName,
-              assignedDate: new Date().toISOString().split('T')[0],
+              assignedDate: assignedIsoDate,
               status: 'ASSIGNED'
             }
           : d;
@@ -290,36 +298,48 @@ export const DiamondProvider = ({ children }) => {
     return res;
   };
 
-  const startWorkerWork = async ({ barcode, workerId }) => {
-    const res = await apiService.startWork({ barcode, workerId });
+  const startWorkerWork = async ({ diamondId, barcode, workerId }) => {
+    const res = await apiService.startWork({ diamondId, barcode, workerId });
     setDiamonds((prev) => {
-      const updated = prev.map((d) => (d.barcode === barcode ? { ...d, ...res } : d));
+      const updated = prev.map((d) =>
+        (diamondId ? String(d.id) === String(diamondId) : String(d.barcode || '').trim().toUpperCase() === String(barcode || '').trim().toUpperCase())
+          ? { ...d, ...res }
+          : d
+      );
       saveLocalCache(companies, workers, updated);
       return updated;
     });
-    showToast(`Work started on diamond ${barcode}`);
+    showToast(`Work started on diamond ${res.barcode || barcode}`);
     return res;
   };
 
-  const markWorkCompleted = async ({ barcode, workerName }) => {
-    const res = await apiService.markWorkCompleted({ barcode, workerName });
+  const markWorkCompleted = async ({ diamondId, barcode, workerName }) => {
+    const res = await apiService.markWorkCompleted({ diamondId, barcode, workerName });
     setDiamonds((prev) => {
-      const updated = prev.map((d) => (d.barcode === barcode ? { ...d, ...res } : d));
+      const updated = prev.map((d) =>
+        (diamondId ? String(d.id) === String(diamondId) : String(d.barcode || '').trim().toUpperCase() === String(barcode || '').trim().toUpperCase())
+          ? { ...d, ...res }
+          : d
+      );
       saveLocalCache(companies, workers, updated);
       return updated;
     });
-    showToast(`Diamond ${barcode} marked WORK COMPLETED!`);
+    showToast(`Diamond ${res.barcode || barcode} marked WORK COMPLETED!`);
     return res;
   };
 
-  const depositDiamond = async ({ barcode, workerName }) => {
-    const res = await apiService.depositDiamond({ barcode, workerName });
+  const depositDiamond = async ({ diamondId, barcode, workerName }) => {
+    const res = await apiService.depositDiamond({ diamondId, barcode, workerName });
     setDiamonds((prev) => {
-      const updated = prev.map((d) => (d.barcode === barcode ? { ...d, ...res } : d));
+      const updated = prev.map((d) =>
+        (diamondId ? String(d.id) === String(diamondId) : String(d.barcode || '').trim().toUpperCase() === String(barcode || '').trim().toUpperCase())
+          ? { ...d, ...res }
+          : d
+      );
       saveLocalCache(companies, workers, updated);
       return updated;
     });
-    showToast(`Diamond ${barcode} deposited for QC verification!`);
+    showToast(`Diamond ${res.barcode || barcode} deposited for QC verification!`);
     return res;
   };
 
@@ -327,7 +347,9 @@ export const DiamondProvider = ({ children }) => {
     const res = await apiService.verifyDiamond(verifyPayload);
     setDiamonds((prev) => {
       const updated = prev.map((d) =>
-        (verifyPayload.diamondId ? d.id === verifyPayload.diamondId : d.barcode === verifyPayload.barcode)
+        (verifyPayload.diamondId
+          ? String(d.id) === String(verifyPayload.diamondId)
+          : String(d.barcode || '').trim().toUpperCase() === String(verifyPayload.barcode || '').trim().toUpperCase())
           ? { ...d, ...res }
           : d
       );
@@ -346,7 +368,9 @@ export const DiamondProvider = ({ children }) => {
     const res = await apiService.returnUnworkableDiamond(returnPayload);
     setDiamonds((prev) => {
       const updated = prev.map((d) =>
-        (returnPayload.diamondId ? d.id === returnPayload.diamondId : d.barcode === returnPayload.barcode)
+        (returnPayload.diamondId
+          ? String(d.id) === String(returnPayload.diamondId)
+          : String(d.barcode || '').trim().toUpperCase() === String(returnPayload.barcode || '').trim().toUpperCase())
           ? { ...d, ...res }
           : d
       );
@@ -402,7 +426,7 @@ export const DiamondProvider = ({ children }) => {
     const workableDiamonds = diamonds.filter((d) => d.status !== 'WORKER RETURN');
     const totalDiamonds = workableDiamonds.length;
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = getLocalIsoDate();
     const todaysReceived = workableDiamonds.filter((d) => d.receivedDate === today).length;
 
     const submitted = workableDiamonds.filter((d) => d.status === 'RETURNED').length;

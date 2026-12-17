@@ -24,28 +24,56 @@ const WorkerDashboard = () => {
 
   const [selectedDiamond, setSelectedDiamond] = useState(null);
   const [isTimelineOpen, setIsTimelineOpen] = useState(false);
+  const [busyDiamondId, setBusyDiamondId] = useState(null);
+  const [actionError, setActionError] = useState('');
 
   // Filter diamonds assigned to current logged-in worker (or fallback to worker ID w-1 for demo)
   const currentWorkerId = user?.workerId || 'w-1';
   const workerDiamonds = diamonds.filter(
-    (d) => d.assignedWorkerId === currentWorkerId || (user?.name && d.assignedWorkerName === user.name)
+    (d) =>
+      String(d.assignedWorkerId || '') === String(currentWorkerId) ||
+      (user?.name && String(d.assignedWorkerName || '').trim().toLowerCase() === String(user.name).trim().toLowerCase())
   );
 
   const totalAssigned = workerDiamonds.length;
   const inProgress = workerDiamonds.filter((d) => d.status === 'IN PROGRESS').length;
-  const completed = workerDiamonds.filter((d) => d.status === 'COMPLETED' || d.status === 'VERIFIED').length;
+  const completed = workerDiamonds.filter((d) => ['COMPLETED', 'VERIFIED', 'RETURNED'].includes(d.status)).length;
   const pendingDeposit = workerDiamonds.filter((d) => d.status === 'WORK COMPLETED').length;
 
-  const handleStartWork = async (barcode) => {
-    await startWorkerWork({ barcode, workerId: currentWorkerId });
+  const handleStartWork = async (diamond) => {
+    setActionError('');
+    setBusyDiamondId(diamond.id);
+    try {
+      await startWorkerWork({ diamondId: diamond.id, barcode: diamond.barcode, workerId: currentWorkerId });
+    } catch (err) {
+      setActionError(err.message || 'Failed to start work on diamond.');
+    } finally {
+      setBusyDiamondId(null);
+    }
   };
 
-  const handleMarkCompleted = async (barcode) => {
-    await markWorkCompleted({ barcode, workerName: user?.name });
+  const handleMarkCompleted = async (diamond) => {
+    setActionError('');
+    setBusyDiamondId(diamond.id);
+    try {
+      await markWorkCompleted({ diamondId: diamond.id, barcode: diamond.barcode, workerName: user?.name });
+    } catch (err) {
+      setActionError(err.message || 'Failed to mark work completed.');
+    } finally {
+      setBusyDiamondId(null);
+    }
   };
 
-  const handleDeposit = async (barcode) => {
-    await depositDiamond({ barcode, workerName: user?.name });
+  const handleDeposit = async (diamond) => {
+    setActionError('');
+    setBusyDiamondId(diamond.id);
+    try {
+      await depositDiamond({ diamondId: diamond.id, barcode: diamond.barcode, workerName: user?.name });
+    } catch (err) {
+      setActionError(err.message || 'Failed to deposit diamond.');
+    } finally {
+      setBusyDiamondId(null);
+    }
   };
 
   const handleOpenTimeline = (diamond) => {
@@ -62,6 +90,13 @@ const WorkerDashboard = () => {
           <strong>Artisan Workbench Mode:</strong> You can view assigned diamonds, start work, mark work completed, and deposit diamonds to QC. Original barcode, company, and carat weight are locked and read-only.
         </div>
       </div>
+
+      {actionError && (
+        <div className="alert alert-danger d-flex align-items-center justify-content-between mb-4 rounded-3 py-2 px-3 small" role="alert">
+          <span>{actionError}</span>
+          <button type="button" className="btn-close btn-sm" onClick={() => setActionError('')} />
+        </div>
+      )}
 
       {/* Stats Cards Grid */}
       <div className="row g-3 mb-4">
@@ -110,6 +145,20 @@ const WorkerDashboard = () => {
                   <tr key={d.id}>
                     <td>
                       <span className="font-heading fw-bold text-navy fs-6">{d.barcode}</span>
+                      {(d.roughCutNo || d.serialNo) && (
+                        <div className="d-flex flex-wrap gap-1 mt-1">
+                          {d.roughCutNo && (
+                            <span className="badge bg-light text-secondary border font-mono" style={{ fontSize: '0.68rem' }}>
+                              Rough: #{d.roughCutNo}
+                            </span>
+                          )}
+                          {d.serialNo && (
+                            <span className="badge font-mono" style={{ backgroundColor: '#FEF3C7', color: '#92400E', border: '1px solid #FDE68A', fontSize: '0.68rem' }}>
+                              Sr: #{d.serialNo}
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span className="fw-semibold text-dark">{d.companyName}</span>
@@ -132,12 +181,13 @@ const WorkerDashboard = () => {
                         </button>
 
                         {/* Action 1: Start Work */}
-                        {d.status === 'ASSIGNED' && (
+                        {(d.status === 'ASSIGNED' || d.status === 'REWORK') && (
                           <button
                             className="btn btn-sm btn-warning rounded-pill px-3 font-heading fw-bold text-dark"
-                            onClick={() => handleStartWork(d.barcode)}
+                            onClick={() => handleStartWork(d)}
+                            disabled={busyDiamondId === d.id}
                           >
-                            <Play size={13} className="me-1 fill-dark" /> Start Work
+                            <Play size={13} className="me-1 fill-dark" /> {busyDiamondId === d.id ? 'Updating...' : 'Start Work'}
                           </button>
                         )}
 
@@ -146,9 +196,10 @@ const WorkerDashboard = () => {
                           <button
                             className="btn btn-sm btn-indigo bg-indigo text-white rounded-pill px-3 font-heading fw-bold"
                             style={{ backgroundColor: '#4338CA' }}
-                            onClick={() => handleMarkCompleted(d.barcode)}
+                            onClick={() => handleMarkCompleted(d)}
+                            disabled={busyDiamondId === d.id}
                           >
-                            <Check size={14} className="me-1" /> Mark Work Completed
+                            <Check size={14} className="me-1" /> {busyDiamondId === d.id ? 'Updating...' : 'Mark Work Completed'}
                           </button>
                         )}
 
@@ -157,9 +208,10 @@ const WorkerDashboard = () => {
                           <button
                             className="btn btn-sm btn-purple bg-purple text-white rounded-pill px-3 font-heading fw-bold"
                             style={{ backgroundColor: '#7E22CE' }}
-                            onClick={() => handleDeposit(d.barcode)}
+                            onClick={() => handleDeposit(d)}
+                            disabled={busyDiamondId === d.id}
                           >
-                            <Send size={13} className="me-1" /> Deposit to QC Safe
+                            <Send size={13} className="me-1" /> {busyDiamondId === d.id ? 'Updating...' : 'Deposit to QC Safe'}
                           </button>
                         )}
 

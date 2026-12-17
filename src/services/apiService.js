@@ -179,11 +179,16 @@ const callGas = async (action, data = null, method = 'POST') => {
 
     const postPromise = executeEndpoint(SCRIPT_URL);
     activeMutations.set(mutationKey, postPromise);
-    postPromise.finally(() => {
-      setTimeout(() => {
+    postPromise.then(
+      () => {
+        setTimeout(() => {
+          activeMutations.delete(mutationKey);
+        }, 3000);
+      },
+      () => {
         activeMutations.delete(mutationKey);
-      }, 3000);
-    });
+      }
+    );
 
     return postPromise;
   }
@@ -238,7 +243,18 @@ const getFormattedCurrentTime = () => {
   const now = new Date();
   const dateStr = now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
-  return { dateStr, timeStr, isoDate: now.toISOString().split('T')[0] };
+  const isoDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  return { dateStr, timeStr, isoDate };
+};
+
+const findDiamondByIdOrBarcode = (diamonds, diamondId, barcode) => {
+  if (diamondId) {
+    const byId = diamonds.find((d) => String(d.id) === String(diamondId));
+    if (byId) return byId;
+  }
+  const cleanBc = String(barcode || '').trim().toUpperCase();
+  if (!cleanBc) return null;
+  return diamonds.find((d) => String(d.barcode || '').trim().toUpperCase() === cleanBc) || null;
 };
 
 // Parse date string safely into local yyyy-MM-dd without timezone day-shift
@@ -663,42 +679,66 @@ export const apiService = {
   },
 
   receiveDiamondsBatch: async ({ companyId, receivedDate, receivedBy, remarks, diamondsList, serialNo, batchTotalWeight }) => {
+    if (!Array.isArray(diamondsList) || diamondsList.length === 0) {
+      throw new Error('At least one diamond entry is required.');
+    }
+
     const companies = getItem(STORAGE_KEYS.COMPANIES);
-    const company = companies.find((c) => c.id === companyId);
+    const company = companies.find((c) => String(c.id) === String(companyId));
     if (!company) throw new Error('Invalid Company selected');
 
     const existingDiamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
-    const { dateStr, timeStr } = getFormattedCurrentTime();
+    const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
     const cleanSerial = serialNo ? String(serialNo).trim() : '';
     const cleanBatchWeight = batchTotalWeight ? parseFloat(batchTotalWeight) : null;
     const createdDiamonds = [];
+    const createdHistories = [];
+    const syncDiamondsList = [];
 
-    for (const item of diamondsList) {
-      const barcodeClean = item.barcode.trim().toUpperCase();
-      const roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
-      const roughCutClean = roughCutVal.toUpperCase();
+    const existingComboSet = new Set(
+      existingDiamonds.map((d) =>
+        `${String(d.barcode || '').trim().toUpperCase()}___${String(d.roughCutNo || '').trim().toUpperCase()}___${String(d.serialNo || '').trim().toUpperCase()}`
+      )
+    );
 
-      if (
-        existingDiamonds.some(
-          (d) =>
-            String(d.barcode || '').trim().toUpperCase() === barcodeClean &&
-            String(d.roughCutNo || '').trim().toUpperCase() === roughCutClean
-        )
-      ) {
-        throw new Error(
-          roughCutClean
-            ? `Diamond with Barcode ${barcodeClean} and Rough/Cut #${roughCutVal} already exists in the system!`
-            : `Barcode ${barcodeClean} already exists in the system!`
-        );
+    const hasNumeric = (val) => val !== '' && val !== null && val !== undefined && !isNaN(parseFloat(val));
+
+    for (let idx = 0; idx < diamondsList.length; idx++) {
+      const item = diamondsList[idx];
+      const barcodeClean = String(item.barcode || '').trim().toUpperCase();
+      if (!barcodeClean) throw new Error(`Barcode is required for item #${idx + 1}`);
+
+      const weightNum = parseFloat(item.weight);
+      if (isNaN(weightNum) || weightNum <= 0) {
+        throw new Error(`Valid positive Rough Weight is required for barcode ${barcodeClean}`);
       }
 
-      const shapeVal = item.shape ? item.shape.trim() : '';
+      const roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
+      const roughCutClean = roughCutVal.toUpperCase();
+      const itemSerial = item.serialNo !== undefined && item.serialNo !== null && String(item.serialNo).trim() !== ''
+        ? String(item.serialNo).trim()
+        : cleanSerial;
+      const itemSerialClean = itemSerial.toUpperCase();
+      const comboKey = `${barcodeClean}___${roughCutClean}___${itemSerialClean}`;
+
+      if (existingComboSet.has(comboKey)) {
+        throw new Error(
+          `Diamond with Barcode "${barcodeClean}"${roughCutVal ? `, Rough/Cut #${roughCutVal}` : ''}${itemSerial ? `, Sr #${itemSerial}` : ''} already exists in the system!`
+        );
+      }
+      existingComboSet.add(comboKey);
+
+      const shapeVal = item.shape ? String(item.shape).trim() : '';
+      const generatedId = item.id ? String(item.id).trim() : `dia-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
+      const parsedTW = hasNumeric(item.targetWeight) ? parseFloat(item.targetWeight) : null;
+      const parsedAW = hasNumeric(item.actualWeight) ? parseFloat(item.actualWeight) : null;
+      const cleanColor = (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '';
 
       const newDiamond = {
-        id: `dia-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-        serialNo: cleanSerial,
+        id: generatedId,
+        serialNo: itemSerial,
         batchTotalWeight: cleanBatchWeight,
         barcode: barcodeClean,
         roughCutNo: roughCutVal,
@@ -707,14 +747,14 @@ export const apiService = {
         companyName: company.name,
         shape: shapeVal,
         size: shapeVal || item.size || '-',
-        weight: parseFloat(item.weight),
-        scaleWeight: item.scaleWeight ? parseFloat(item.scaleWeight) : parseFloat(item.weight),
-        targetWeight: item.targetWeight ? parseFloat(item.targetWeight) : null,
-        actualWeight: item.actualWeight ? parseFloat(item.actualWeight) : null,
+        weight: weightNum,
+        scaleWeight: item.scaleWeight ? parseFloat(item.scaleWeight) : weightNum,
+        targetWeight: parsedTW,
+        actualWeight: parsedAW,
         perotick: item.perotick ? String(item.perotick).trim().toUpperCase() : '',
-        color: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
-        diamondColor: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
-        receivedDate: receivedDate || new Date().toISOString().split('T')[0],
+        color: cleanColor,
+        diamondColor: cleanColor,
+        receivedDate: receivedDate || isoDate,
         receivedBy: receivedBy || 'Supervisor',
         assignedWorkerId: null,
         assignedWorkerName: null,
@@ -728,20 +768,34 @@ export const apiService = {
         remarks: item.remarks || remarks || 'Received in batch'
       };
 
-      existingDiamonds.unshift(newDiamond);
       createdDiamonds.push(newDiamond);
+      syncDiamondsList.push({
+        id: generatedId,
+        barcode: barcodeClean,
+        roughCutNo: roughCutVal,
+        serialNo: itemSerial,
+        shape: shapeVal,
+        size: shapeVal || item.size || '-',
+        weight: weightNum,
+        scaleWeight: newDiamond.scaleWeight,
+        targetWeight: parsedTW !== null ? parsedTW : '',
+        actualWeight: parsedAW !== null ? parsedAW : '',
+        perotick: newDiamond.perotick,
+        color: cleanColor,
+        remarks: item.remarks || ''
+      });
 
-      const serialLog = cleanSerial ? `Sr: #${cleanSerial}, ` : '';
+      const serialLog = itemSerial ? `Sr: #${itemSerial}, ` : '';
       const batchLog = cleanBatchWeight ? `Batch Wt: ${cleanBatchWeight} ct, ` : '';
       const weightLog = `${serialLog}${batchLog}Kacha Wt: ${newDiamond.weight} ct` +
-        (newDiamond.targetWeight ? `, Target Wt: ${newDiamond.targetWeight} ct` : '') +
+        (newDiamond.targetWeight !== null ? `, Target Wt: ${newDiamond.targetWeight} ct` : '') +
         (newDiamond.perotick ? `, Perotick: ${newDiamond.perotick}` : '') +
         (newDiamond.color ? `, Colour: ${newDiamond.color}` : '') +
         (roughCutVal ? `, Rough No: ${roughCutVal}` : '') +
         (shapeVal ? `, Shape: ${shapeVal}` : '');
 
-      histories.unshift({
-        id: `hist-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      createdHistories.push({
+        id: `hist-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
         diamondId: newDiamond.id,
         barcode: newDiamond.barcode,
         action: 'Diamond Received',
@@ -752,15 +806,28 @@ export const apiService = {
       });
     }
 
-    setItem(STORAGE_KEYS.DIAMONDS, existingDiamonds);
-    setItem(STORAGE_KEYS.HISTORIES, histories);
-
-    if (cachedInitialData) {
-      cachedInitialData.diamonds = existingDiamonds;
-      cachedInitialData.histories = histories;
+    if (isRemoteApiEnabled()) {
+      await callGas('receiveDiamondsBatch', {
+        companyId,
+        receivedDate: receivedDate || isoDate,
+        receivedBy,
+        remarks,
+        diamondsList: syncDiamondsList,
+        serialNo: cleanSerial,
+        batchTotalWeight: cleanBatchWeight
+      }, 'POST');
     }
 
-    fireGasBackground('receiveDiamondsBatch', { companyId, receivedDate, receivedBy, remarks, diamondsList, serialNo: cleanSerial, batchTotalWeight: cleanBatchWeight });
+    const updatedDiamonds = [...createdDiamonds.slice().reverse(), ...existingDiamonds];
+    const updatedHistories = [...createdHistories.slice().reverse(), ...histories];
+
+    setItem(STORAGE_KEYS.DIAMONDS, updatedDiamonds);
+    setItem(STORAGE_KEYS.HISTORIES, updatedHistories);
+
+    if (cachedInitialData) {
+      cachedInitialData.diamonds = updatedDiamonds;
+      cachedInitialData.histories = updatedHistories;
+    }
 
     return createdDiamonds;
   },
@@ -899,12 +966,10 @@ export const apiService = {
     const workers = getItem(STORAGE_KEYS.WORKERS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => d.barcode === barcode);
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
 
-    const worker = workers.find((w) => w.id === workerId);
+    const worker = workers.find((w) => String(w.id) === String(workerId));
     if (!worker) throw new Error('Worker not found');
 
     if (diamond.assignedWorkerId && diamond.status !== 'RECEIVED' && diamond.status !== 'REWORK') {
@@ -912,6 +977,17 @@ export const apiService = {
     }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
+
+    if (isRemoteApiEnabled()) {
+      await callGas('assignDiamond', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        workerId: worker.id,
+        assignedBy
+      }, 'POST');
+    }
 
     diamond.assignedWorkerId = worker.id;
     diamond.assignedWorkerName = worker.name;
@@ -938,8 +1014,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('assignDiamond', { diamondId: diamond.id, barcode: diamond.barcode, workerId, assignedBy });
-
     return diamond;
   },
 
@@ -948,7 +1022,7 @@ export const apiService = {
     const workers = getItem(STORAGE_KEYS.WORKERS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const worker = workers.find((w) => w.id === workerId);
+    const worker = workers.find((w) => String(w.id) === String(workerId));
     if (!worker) throw new Error('Worker not found');
 
     const idSet = new Set((diamondIds || []).map(String));
@@ -959,32 +1033,58 @@ export const apiService = {
       throw new Error('No diamonds selected for assignment');
     }
 
-    const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
-    const assignedList = [];
-
-    diamonds.forEach((diamond) => {
-      const match = idSet.size > 0
+    const targetDiamonds = diamonds.filter((diamond) =>
+      idSet.size > 0
         ? idSet.has(String(diamond.id))
-        : barcodeSet.has(String(diamond.barcode || '').trim().toUpperCase());
+        : barcodeSet.has(String(diamond.barcode || '').trim().toUpperCase())
+    );
 
-      if (match) {
-        diamond.assignedWorkerId = worker.id;
-        diamond.assignedWorkerName = worker.name;
-        diamond.assignedDate = isoDate;
-        diamond.status = 'ASSIGNED';
-        assignedList.push(diamond);
+    if (targetDiamonds.length === 0) {
+      throw new Error('Selected diamonds were not found');
+    }
 
-        histories.unshift({
-          id: `hist-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-          diamondId: diamond.id,
-          barcode: diamond.barcode,
-          action: `Assigned to ${worker.name}`,
-          performedBy: assignedBy || 'Supervisor',
-          date: dateStr,
-          time: timeStr,
-          remarks: `Assigned for ${worker.department} work`
-        });
-      }
+    const alreadyAssigned = targetDiamonds.find(
+      (d) => d.assignedWorkerId && d.status !== 'RECEIVED' && d.status !== 'REWORK'
+    );
+    if (alreadyAssigned) {
+      throw new Error(`Diamond ${alreadyAssigned.barcode} is already assigned to ${alreadyAssigned.assignedWorkerName || 'a worker'}!`);
+    }
+
+    const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
+
+    if (isRemoteApiEnabled()) {
+      await callGas('assignDiamondsBatch', {
+        diamondIds: targetDiamonds.map((d) => d.id),
+        barcodes: targetDiamonds.map((d) => d.barcode),
+        diamondItems: targetDiamonds.map((d) => ({
+          id: d.id,
+          barcode: d.barcode,
+          roughCutNo: d.roughCutNo || '',
+          serialNo: d.serialNo || ''
+        })),
+        workerId: worker.id,
+        assignedBy
+      }, 'POST');
+    }
+
+    const assignedList = [];
+    targetDiamonds.forEach((diamond, idx) => {
+      diamond.assignedWorkerId = worker.id;
+      diamond.assignedWorkerName = worker.name;
+      diamond.assignedDate = isoDate;
+      diamond.status = 'ASSIGNED';
+      assignedList.push(diamond);
+
+      histories.unshift({
+        id: `hist-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        action: `Assigned to ${worker.name}`,
+        performedBy: assignedBy || 'Supervisor',
+        date: dateStr,
+        time: timeStr,
+        remarks: `Assigned for ${worker.department} work`
+      });
     });
 
     setItem(STORAGE_KEYS.DIAMONDS, diamonds);
@@ -994,13 +1094,6 @@ export const apiService = {
       cachedInitialData.diamonds = diamonds;
       cachedInitialData.histories = histories;
     }
-
-    fireGasBackground('assignDiamondsBatch', {
-      diamondIds: Array.from(idSet),
-      barcodes: cleanBarcodes,
-      workerId,
-      assignedBy
-    });
 
     return {
       assignedCount: assignedList.length,
@@ -1013,10 +1106,18 @@ export const apiService = {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => d.barcode === barcode);
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
+
+    if (isRemoteApiEnabled()) {
+      await callGas('startWork', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        workerId
+      }, 'POST');
+    }
 
     const { dateStr, timeStr } = getFormattedCurrentTime();
 
@@ -1041,8 +1142,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('startWork', { diamondId: diamond.id, barcode: diamond.barcode, workerId });
-
     return diamond;
   },
 
@@ -1050,10 +1149,18 @@ export const apiService = {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => d.barcode === barcode);
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
+
+    if (isRemoteApiEnabled()) {
+      await callGas('markWorkCompleted', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        workerName
+      }, 'POST');
+    }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
@@ -1081,8 +1188,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('markWorkCompleted', { diamondId: diamond.id, barcode: diamond.barcode, workerName });
-
     return diamond;
   },
 
@@ -1090,10 +1195,18 @@ export const apiService = {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => d.barcode === barcode);
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
+
+    if (isRemoteApiEnabled()) {
+      await callGas('depositDiamond', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        workerName
+      }, 'POST');
+    }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
@@ -1120,8 +1233,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('depositDiamond', { diamondId: diamond.id, barcode: diamond.barcode, workerName });
-
     return diamond;
   },
 
@@ -1129,28 +1240,45 @@ export const apiService = {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => d.barcode === barcode);
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
+
+    const parsedActual = parseFloat(actualWeight);
+    if (isNaN(parsedActual) || parsedActual <= 0) {
+      throw new Error('Valid positive Actual Weight is required for verification.');
+    }
+
+    let resolvedTargetWeight = diamond.targetWeight;
+    if (targetWeight !== undefined && targetWeight !== null && targetWeight !== '') {
+      const parsedTarget = parseFloat(targetWeight);
+      if (!isNaN(parsedTarget) && parsedTarget >= 0) {
+        resolvedTargetWeight = parsedTarget;
+      }
+    }
+
+    if (isRemoteApiEnabled()) {
+      await callGas('verifyDiamond', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        targetWeight: resolvedTargetWeight,
+        actualWeight: parsedActual,
+        isApproved,
+        verifiedBy,
+        remarks
+      }, 'POST');
+    }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
-    if (targetWeight !== undefined && targetWeight !== null && targetWeight !== '') {
-      const parsedTarget = parseFloat(targetWeight);
-      if (!isNaN(parsedTarget) && parsedTarget > 0) {
-        diamond.targetWeight = parsedTarget;
-      }
+    if (resolvedTargetWeight !== diamond.targetWeight) {
+      diamond.targetWeight = resolvedTargetWeight;
     }
-    diamond.actualWeight = parseFloat(actualWeight);
+    diamond.actualWeight = parsedActual;
     diamond.verifiedDate = isoDate;
     diamond.verifiedBy = verifiedBy || 'QC Supervisor';
-
-    if (isApproved) {
-      diamond.status = 'COMPLETED';
-    } else {
-      diamond.status = 'REWORK';
-    }
+    diamond.status = isApproved ? 'COMPLETED' : 'REWORK';
 
     if (remarks) {
       diamond.remarks = remarks;
@@ -1166,7 +1294,7 @@ export const apiService = {
       performedBy: verifiedBy || 'QC Supervisor',
       date: dateStr,
       time: timeStr,
-      remarks: `Orig Weight: ${diamond.weight} ct${diamond.targetWeight ? `, Target: ${diamond.targetWeight} ct` : ''}, Actual: ${actualWeight} ct. Diff: ${(diamond.weight - actualWeight).toFixed(3)} ct.`
+      remarks: `Orig Weight: ${diamond.weight} ct${diamond.targetWeight !== null && diamond.targetWeight !== undefined ? `, Target: ${diamond.targetWeight} ct` : ''}, Actual: ${parsedActual} ct. Diff: ${(diamond.weight - parsedActual).toFixed(3)} ct.`
     });
 
     histories.unshift({
@@ -1187,8 +1315,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
     }
 
-    fireGasBackground('verifyDiamond', { diamondId: diamond.id, barcode: diamond.barcode, targetWeight: diamond.targetWeight, actualWeight, isApproved, verifiedBy, remarks });
-
     return diamond;
   },
 
@@ -1196,13 +1322,22 @@ export const apiService = {
     const diamonds = getItem(STORAGE_KEYS.DIAMONDS);
     const histories = getItem(STORAGE_KEYS.HISTORIES);
 
-    const diamond = diamondId
-      ? diamonds.find((d) => String(d.id) === String(diamondId))
-      : diamonds.find((d) => String(d.barcode || '').toUpperCase() === String(barcode || '').toUpperCase());
+    const diamond = findDiamondByIdOrBarcode(diamonds, diamondId, barcode);
     if (!diamond) throw new Error('Diamond not found');
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
     const effectiveRemarks = (remarks || '').trim() || 'Returned unworked (Worker unable to work)';
+
+    if (isRemoteApiEnabled()) {
+      await callGas('returnUnworkableDiamond', {
+        diamondId: diamond.id,
+        barcode: diamond.barcode,
+        roughCutNo: diamond.roughCutNo,
+        serialNo: diamond.serialNo,
+        returnedBy: returnedBy || 'QC Supervisor',
+        remarks: effectiveRemarks
+      }, 'POST');
+    }
 
     diamond.actualWeight = null;
     diamond.verifiedDate = isoDate;
@@ -1229,13 +1364,6 @@ export const apiService = {
       cachedInitialData.diamonds = diamonds;
       cachedInitialData.histories = histories;
     }
-
-    fireGasBackground('returnUnworkableDiamond', {
-      diamondId: diamond.id,
-      barcode: diamond.barcode,
-      returnedBy: returnedBy || 'QC Supervisor',
-      remarks: effectiveRemarks
-    });
 
     return diamond;
   },
@@ -1531,35 +1659,42 @@ export const apiService = {
     const dispatches = getItem(STORAGE_KEYS.DISPATCHES) || [];
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
 
-    const company = companies.find((c) => c.id === companyId);
-    const effectiveDispatchDate = dispatchDate || isoDate;
-    const effectiveChallanNo = (challanNo || '').trim() || `DC-${company?.code || 'DIVY'}-${Date.now().toString().slice(-6)}`;
-    const effectiveDispatchedBy = dispatchedBy || 'Dispatch Supervisor';
-    const effectiveReceiver = (receiverName || '').trim() || (company?.contactPerson || 'Authorized Representative');
-
     const idSet = new Set((diamondIds || []).map(String));
-    const barcodeSet = new Set((barcodes || []).map((b) => String(b).toUpperCase()));
+    const barcodeSet = new Set((barcodes || []).map((b) => String(b).trim().toUpperCase()));
     const targetDiamonds = diamonds.filter((d) =>
-      idSet.size > 0 ? idSet.has(String(d.id)) : barcodeSet.has(String(d.barcode || '').toUpperCase())
+      idSet.size > 0 ? idSet.has(String(d.id)) : barcodeSet.has(String(d.barcode || '').trim().toUpperCase())
     );
 
     if (targetDiamonds.length === 0) {
       throw new Error('No valid diamonds selected for company submission');
     }
 
+    const companyIds = new Set(targetDiamonds.map((d) => String(d.companyId || '')));
+    if (companyIds.size > 1) {
+      throw new Error('Please select diamonds from only one company per Delivery Challan.');
+    }
+
+    const invalidStatus = targetDiamonds.find((d) => ['RETURNED', 'WORKER RETURN'].includes(d.status));
+    if (invalidStatus) {
+      throw new Error(`Diamond ${invalidStatus.barcode} is already ${invalidStatus.status} and cannot be submitted again.`);
+    }
+
+    const resolvedCompanyId = companyId || targetDiamonds[0]?.companyId;
+    const company = companies.find((c) => String(c.id) === String(resolvedCompanyId));
+    const effectiveDispatchDate = dispatchDate || isoDate;
+    const effectiveChallanNo = (challanNo || '').trim() || `DC-${company?.code || 'DIVY'}-${Date.now().toString().slice(-6)}`;
+    const effectiveDispatchedBy = dispatchedBy || 'Dispatch Supervisor';
+    const effectiveReceiver = (receiverName || '').trim() || (company?.contactPerson || 'Authorized Representative');
+
     let totalOrigWeight = 0;
     let totalActWeight = 0;
     const snapshots = [];
 
     targetDiamonds.forEach((d) => {
-      d.status = 'RETURNED';
-      d.dispatchedDate = effectiveDispatchDate;
-      d.challanNo = effectiveChallanNo;
-      d.receiverName = effectiveReceiver;
-      d.dispatchRemarks = remarks || '';
-
       const origW = parseFloat(d.weight) || 0;
-      const actW = parseFloat(d.actualWeight || d.weight) || 0;
+      const actW = d.actualWeight !== null && d.actualWeight !== undefined && d.actualWeight !== ''
+        ? (parseFloat(d.actualWeight) || 0)
+        : origW;
       totalOrigWeight += origW;
       totalActWeight += actW;
 
@@ -1573,17 +1708,6 @@ export const apiService = {
         weight: origW,
         actualWeight: actW,
         workerName: d.assignedWorkerName || '-'
-      });
-
-      histories.unshift({
-        id: `hist-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        diamondId: d.id,
-        barcode: d.barcode,
-        action: 'Submitted to Company',
-        performedBy: effectiveDispatchedBy,
-        date: dateStr,
-        time: timeStr,
-        remarks: `Returned to ${company?.name || d.companyName || 'Company'} under Challan #${effectiveChallanNo}. Receiver: ${effectiveReceiver}`
       });
     });
 
@@ -1603,8 +1727,37 @@ export const apiService = {
       remarks: remarks || '',
       barcodes: targetDiamonds.map((d) => d.barcode),
       diamondIds: targetDiamonds.map((d) => d.id),
+      diamondItems: targetDiamonds.map((d) => ({
+        id: d.id,
+        barcode: d.barcode,
+        roughCutNo: d.roughCutNo || '',
+        serialNo: d.serialNo || ''
+      })),
       diamonds: snapshots
     };
+
+    if (isRemoteApiEnabled()) {
+      await callGas('submitDiamondsToCompany', newDispatch, 'POST');
+    }
+
+    targetDiamonds.forEach((d, idx) => {
+      d.status = 'RETURNED';
+      d.dispatchedDate = effectiveDispatchDate;
+      d.challanNo = effectiveChallanNo;
+      d.receiverName = effectiveReceiver;
+      d.dispatchRemarks = remarks || '';
+
+      histories.unshift({
+        id: `hist-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+        diamondId: d.id,
+        barcode: d.barcode,
+        action: 'Submitted to Company',
+        performedBy: effectiveDispatchedBy,
+        date: dateStr,
+        time: timeStr,
+        remarks: `Returned to ${company?.name || d.companyName || 'Company'} under Challan #${effectiveChallanNo}. Receiver: ${effectiveReceiver}`
+      });
+    });
 
     dispatches.unshift(newDispatch);
     setItem(STORAGE_KEYS.DISPATCHES, dispatches);
@@ -1616,8 +1769,6 @@ export const apiService = {
       cachedInitialData.histories = histories;
       cachedInitialData.dispatches = dispatches;
     }
-
-    fireGasBackground('submitDiamondsToCompany', newDispatch);
 
     return newDispatch;
   },

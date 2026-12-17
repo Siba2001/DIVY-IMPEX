@@ -672,16 +672,6 @@ function deleteRowFromSheet(sheetName, idField, idValue) {
 
   var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
   var headers = values[0];
-
-  if (sheetName === SHEETS.DIAMONDS && updateObj) {
-    ['dispatchedDate', 'challanNo'].forEach(function (colName) {
-      if (updateObj[colName] !== undefined && headers.indexOf(colName) === -1) {
-        sheet.getRange(1, headers.length + 1).setValue(colName);
-        headers.push(colName);
-      }
-    });
-  }
-
   var idColIdx = headers.indexOf(idField);
 
   if (idColIdx === -1) throw new Error('Column ' + idField + ' not found');
@@ -811,10 +801,14 @@ function receiveDiamondsBatch(data) {
   var receivedBy = data.receivedBy || 'Supervisor';
   var remarks = data.remarks || 'Received in batch';
 
+  if (!diamondsList || diamondsList.length === 0) {
+    throw new Error('No diamonds provided in receiving batch');
+  }
+
   var companies = getTableData(SHEETS.COMPANIES);
   var company = null;
   for (var i = 0; i < companies.length; i++) {
-    if (companies[i].id === companyId) {
+    if (String(companies[i].id) === String(companyId)) {
       company = companies[i];
       break;
     }
@@ -822,36 +816,61 @@ function receiveDiamondsBatch(data) {
 
   if (!company) throw new Error('Invalid Company ID: ' + companyId);
 
+  var serialNo = data.serialNo ? String(data.serialNo).trim() : '';
+  var serialClean = serialNo.toUpperCase();
+  var batchTotalWeight = data.batchTotalWeight || data.totalWeight || '';
+
   var existingDiamonds = getTableData(SHEETS.DIAMONDS);
   var existingCombos = {};
   for (var b = 0; b < existingDiamonds.length; b++) {
-    var exB = String(existingDiamonds[b].barcode || '').trim().toUpperCase();
-    var exR = String(existingDiamonds[b].roughCutNo || '').trim().toUpperCase();
-    existingCombos[exB + '___' + exR] = true;
+    var exB = String(existingDiamonds[b].barcode || '').replace(/^'/, '').trim().toUpperCase();
+    var exR = String(existingDiamonds[b].roughCutNo || '').replace(/^'/, '').trim().toUpperCase();
+    var exS = String(existingDiamonds[b].serialNo || '').replace(/^'/, '').trim().toUpperCase();
+    existingCombos[exB + '___' + exR + '___' + exS] = true;
   }
 
   var created = [];
   var timeInfo = getFormattedTime();
 
-  var serialNo = data.serialNo ? String(data.serialNo).trim() : '';
-  var batchTotalWeight = data.batchTotalWeight || data.totalWeight || '';
-
   for (var k = 0; k < diamondsList.length; k++) {
     var item = diamondsList[k];
-    var barcode = String(item.barcode).trim().toUpperCase();
+    var barcode = item.barcode ? String(item.barcode).trim().toUpperCase() : '';
+    if (!barcode) throw new Error('Barcode is required for item #' + (k + 1));
+
+    var weightNum = parseFloat(item.weight);
+    if (isNaN(weightNum) || weightNum <= 0) {
+      throw new Error('Valid positive Rough Weight is required for barcode ' + barcode);
+    }
+
     var shapeVal = item.shape ? String(item.shape).trim() : '';
     var roughCutVal = item.roughCutNo ? String(item.roughCutNo).trim() : '';
     var roughCutClean = roughCutVal.toUpperCase();
-    var comboKey = barcode + '___' + roughCutClean;
+    var itemSerial = item.serialNo !== undefined && item.serialNo !== null && String(item.serialNo).trim() !== ''
+      ? String(item.serialNo).trim()
+      : serialNo;
+    var itemSerialClean = itemSerial.toUpperCase();
+    var comboKey = barcode + '___' + roughCutClean + '___' + itemSerialClean;
 
     if (existingCombos[comboKey]) {
-      throw new Error('Diamond with Barcode ' + barcode + (roughCutVal ? ' and Rough/Cut #' + roughCutVal : '') + ' already exists!');
+      throw new Error(
+        'Diamond with Barcode "' + barcode + '"' +
+        (roughCutVal ? ', Rough/Cut #' + roughCutVal : '') +
+        (itemSerial ? ', Sr #' + itemSerial : '') +
+        ' already exists!'
+      );
     }
     existingCombos[comboKey] = true;
 
+    var resolvedId = (item.id && String(item.id).trim() !== '')
+      ? String(item.id).trim()
+      : ('dia-' + Date.now() + '-' + k + '-' + Math.floor(Math.random() * 1000));
+
+    var parsedTW = parseFloat(item.targetWeight);
+    var parsedAW = parseFloat(item.actualWeight);
+
     var newDiamond = {
-      id: 'dia-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-      serialNo: serialNo,
+      id: resolvedId,
+      serialNo: itemSerial,
       batchTotalWeight: batchTotalWeight ? parseFloat(batchTotalWeight) : '',
       barcode: barcode,
       roughCutNo: roughCutVal,
@@ -860,10 +879,10 @@ function receiveDiamondsBatch(data) {
       companyName: company.name,
       shape: shapeVal,
       size: shapeVal || item.size || '-',
-      weight: parseFloat(item.weight) || 0,
-      scaleWeight: item.scaleWeight ? (parseFloat(item.scaleWeight) || '') : (parseFloat(item.weight) || 0),
-      targetWeight: item.targetWeight ? (parseFloat(item.targetWeight) || '') : '',
-      actualWeight: item.actualWeight ? (parseFloat(item.actualWeight) || '') : '',
+      weight: weightNum,
+      scaleWeight: item.scaleWeight ? (parseFloat(item.scaleWeight) || weightNum) : weightNum,
+      targetWeight: (item.targetWeight !== undefined && item.targetWeight !== null && item.targetWeight !== '' && !isNaN(parsedTW)) ? parsedTW : '',
+      actualWeight: (item.actualWeight !== undefined && item.actualWeight !== null && item.actualWeight !== '' && !isNaN(parsedAW)) ? parsedAW : '',
       perotick: item.perotick ? String(item.perotick).trim().toUpperCase() : '',
       color: (item.color || item.diamondColor) ? String(item.color || item.diamondColor).trim().toUpperCase() : '',
       receivedDate: data.receivedDate || timeInfo.isoDate,
@@ -1061,26 +1080,67 @@ function updateDiamond(data) {
   return result;
 }
 
+function resolveDiamondTarget_(diamonds, diamondId, barcode, roughCutNo, serialNo) {
+  var list = diamonds || getTableData(SHEETS.DIAMONDS);
+  var cleanId = diamondId ? String(diamondId).trim() : '';
+  if (cleanId) {
+    for (var i = 0; i < list.length; i++) {
+      if (String(list[i].id) === cleanId) {
+        return list[i];
+      }
+    }
+  }
+
+  var cleanBc = barcode ? String(barcode).replace(/^'/, '').trim().toUpperCase() : '';
+  if (!cleanBc) return null;
+
+  var bcMatches = [];
+  for (var j = 0; j < list.length; j++) {
+    var rowBc = String(list[j].barcode || '').replace(/^'/, '').trim().toUpperCase();
+    if (rowBc === cleanBc) bcMatches.push(list[j]);
+  }
+  if (bcMatches.length === 0) return null;
+  if (bcMatches.length === 1) return bcMatches[0];
+
+  var hasRc = roughCutNo !== undefined && roughCutNo !== null && String(roughCutNo).trim() !== '';
+  var hasSr = serialNo !== undefined && serialNo !== null && String(serialNo).trim() !== '';
+  if (hasRc || hasSr) {
+    var cleanRc = hasRc ? String(roughCutNo).replace(/^'/, '').trim().toUpperCase() : null;
+    var cleanSr = hasSr ? String(serialNo).replace(/^'/, '').trim().toUpperCase() : null;
+    var narrowed = bcMatches.filter(function (row) {
+      var rRc = String(row.roughCutNo || '').replace(/^'/, '').trim().toUpperCase();
+      var rSr = String(row.serialNo || '').replace(/^'/, '').trim().toUpperCase();
+      if (cleanRc !== null && rRc !== cleanRc) return false;
+      if (cleanSr !== null && rSr !== cleanSr) return false;
+      return true;
+    });
+    if (narrowed.length === 1) return narrowed[0];
+  }
+
+  throw new Error('Multiple diamonds found with barcode "' + cleanBc + '". Please refresh the page and select the exact diamond.');
+}
+
 function assignDiamond(data) {
   return assignDiamondsBatch(data);
 }
 
 function assignDiamondsBatch(data) {
-  var diamondIds = data.diamondIds || [];
+  var diamondIds = (data.diamondIds || []).slice();
   if (data.diamondId && diamondIds.indexOf(data.diamondId) === -1) {
     diamondIds.push(data.diamondId);
   }
-  var barcodes = data.barcodes || [];
+  var barcodes = (data.barcodes || []).slice();
   if (data.barcode && barcodes.indexOf(data.barcode) === -1) {
     barcodes.push(data.barcode);
   }
+  var diamondItems = data.diamondItems || [];
   var workerId = data.workerId;
   var assignedBy = data.assignedBy || 'Supervisor';
 
   var workers = getTableData(SHEETS.WORKERS);
   var worker = null;
   for (var i = 0; i < workers.length; i++) {
-    if (workers[i].id === workerId) {
+    if (String(workers[i].id) === String(workerId)) {
       worker = workers[i];
       break;
     }
@@ -1089,6 +1149,7 @@ function assignDiamondsBatch(data) {
   if (!worker) throw new Error('Worker not found');
   if (diamondIds.length === 0 && barcodes.length === 0) throw new Error('No barcodes or diamond IDs provided for assignment');
 
+  var existingDiamonds = getTableData(SHEETS.DIAMONDS);
   var timeInfo = getFormattedTime();
   var updateData = {
     assignedWorkerId: worker.id,
@@ -1100,12 +1161,25 @@ function assignDiamondsBatch(data) {
   if (diamondIds.length > 0) {
     for (var d = 0; d < diamondIds.length; d++) {
       var dId = String(diamondIds[d]);
-      var updated = updateRowInSheet(SHEETS.DIAMONDS, 'id', dId, updateData);
-      var bc = (updated && updated.barcode) ? updated.barcode : (barcodes[d] || '');
+      var meta = diamondItems[d] || {};
+      var target = resolveDiamondTarget_(
+        existingDiamonds,
+        dId,
+        meta.barcode || barcodes[d] || data.barcode || '',
+        meta.roughCutNo !== undefined ? meta.roughCutNo : data.roughCutNo,
+        meta.serialNo !== undefined ? meta.serialNo : data.serialNo
+      );
+      if (!target) throw new Error('Diamond not found for assignment (ID: ' + dId + ')');
+      if (target.assignedWorkerId && target.status !== 'RECEIVED' && target.status !== 'REWORK') {
+        throw new Error('Diamond ' + target.barcode + ' is already assigned to ' + (target.assignedWorkerName || 'a worker') + '!');
+      }
+
+      updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
+      var resolvedBc = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || (barcodes[d] || '');
       appendRowToSheet(SHEETS.HISTORIES, {
         id: 'hist-' + Date.now() + '-' + d,
-        diamondId: dId,
-        barcode: bc,
+        diamondId: String(target.id),
+        barcode: resolvedBc,
         action: 'Assigned to ' + worker.name,
         performedBy: assignedBy,
         date: timeInfo.dateStr,
@@ -1117,11 +1191,17 @@ function assignDiamondsBatch(data) {
   } else {
     for (var b = 0; b < barcodes.length; b++) {
       var bc = String(barcodes[b]).trim().toUpperCase();
-      updateRowInSheet(SHEETS.DIAMONDS, 'barcode', bc, updateData);
+      var bTarget = resolveDiamondTarget_(existingDiamonds, '', bc, undefined, undefined);
+      if (!bTarget) throw new Error('Diamond not found with barcode: ' + bc);
+      if (bTarget.assignedWorkerId && bTarget.status !== 'RECEIVED' && bTarget.status !== 'REWORK') {
+        throw new Error('Diamond ' + bc + ' is already assigned to ' + (bTarget.assignedWorkerName || 'a worker') + '!');
+      }
+
+      updateRowInSheet(SHEETS.DIAMONDS, 'id', bTarget.id, updateData);
 
       appendRowToSheet(SHEETS.HISTORIES, {
         id: 'hist-' + Date.now() + '-' + b,
-        diamondId: '',
+        diamondId: String(bTarget.id),
         barcode: bc,
         action: 'Assigned to ' + worker.name,
         performedBy: assignedBy,
@@ -1135,28 +1215,14 @@ function assignDiamondsBatch(data) {
   }
 }
 
-function assertWorkerDiamondAccess_(diamondIdOrBarcode, authUser) {
-  if (!authUser || authUser.role !== 'worker') return null;
+function assertWorkerDiamondAccess_(diamondId, barcode, authUser, roughCutNo, serialNo) {
   var diamonds = getTableData(SHEETS.DIAMONDS);
-  var target = null;
-  var cleanQ = String(diamondIdOrBarcode || '').trim().toUpperCase();
-  for (var i = 0; i < diamonds.length; i++) {
-    if (String(diamonds[i].id) === String(diamondIdOrBarcode)) {
-      target = diamonds[i];
-      break;
-    }
-  }
-  if (!target && cleanQ) {
-    for (var j = 0; j < diamonds.length; j++) {
-      if (String(diamonds[j].barcode || '').trim().toUpperCase() === cleanQ) {
-        target = diamonds[j];
-        break;
-      }
-    }
-  }
+  var target = resolveDiamondTarget_(diamonds, diamondId, barcode, roughCutNo, serialNo);
   if (!target) {
     throw new Error('Diamond not found.');
   }
+  if (!authUser || authUser.role !== 'worker') return target;
+
   var assignedName = String(target.assignedWorkerName || '').trim().toLowerCase();
   var workerName = String(authUser.name || '').trim().toLowerCase();
   var assignedId = String(target.assignedWorkerId || '').trim();
@@ -1168,17 +1234,18 @@ function assertWorkerDiamondAccess_(diamondIdOrBarcode, authUser) {
 }
 
 function startWork(data, authUser) {
-  var barcode = String(data.barcode).trim().toUpperCase();
-  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
+  var rawBarcode = data.barcode ? String(data.barcode).trim().toUpperCase() : '';
+  var target = assertWorkerDiamondAccess_(data.diamondId, rawBarcode, authUser, data.roughCutNo, data.serialNo);
+  var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
   var timeInfo = getFormattedTime();
 
   var updateData = { status: 'IN PROGRESS' };
-  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: 'Work Started',
     performedBy: (authUser && authUser.name) || data.workerName || 'Worker',
     date: timeInfo.dateStr,
@@ -1190,8 +1257,9 @@ function startWork(data, authUser) {
 }
 
 function markWorkCompleted(data, authUser) {
-  var barcode = String(data.barcode).trim().toUpperCase();
-  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
+  var rawBarcode = data.barcode ? String(data.barcode).trim().toUpperCase() : '';
+  var target = assertWorkerDiamondAccess_(data.diamondId, rawBarcode, authUser, data.roughCutNo, data.serialNo);
+  var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
   var timeInfo = getFormattedTime();
 
   var updateData = {
@@ -1200,12 +1268,12 @@ function markWorkCompleted(data, authUser) {
     completedBy: (authUser && authUser.name) || data.workerName || 'Worker'
   };
 
-  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: 'Work Completed',
     performedBy: updateData.completedBy,
     date: timeInfo.dateStr,
@@ -1217,8 +1285,9 @@ function markWorkCompleted(data, authUser) {
 }
 
 function depositDiamond(data, authUser) {
-  var barcode = String(data.barcode).trim().toUpperCase();
-  assertWorkerDiamondAccess_(data.diamondId || barcode, authUser);
+  var rawBarcode = data.barcode ? String(data.barcode).trim().toUpperCase() : '';
+  var target = assertWorkerDiamondAccess_(data.diamondId, rawBarcode, authUser, data.roughCutNo, data.serialNo);
+  var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
   var timeInfo = getFormattedTime();
 
   var updateData = {
@@ -1226,12 +1295,12 @@ function depositDiamond(data, authUser) {
     depositedDate: timeInfo.isoDate
   };
 
-  updateRowInSheet(SHEETS.DIAMONDS, data.diamondId ? 'id' : 'barcode', data.diamondId || barcode, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now(),
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: 'Diamond Deposited',
     performedBy: (authUser && authUser.name) || data.workerName || 'Worker',
     date: timeInfo.dateStr,
@@ -1243,11 +1312,21 @@ function depositDiamond(data, authUser) {
 }
 
 function verifyDiamond(data) {
-  var barcode = String(data.barcode).trim().toUpperCase();
+  var rawBarcode = data.barcode ? String(data.barcode).trim().toUpperCase() : '';
   var actualWeight = parseFloat(data.actualWeight);
+  if (isNaN(actualWeight) || actualWeight <= 0) {
+    throw new Error('Valid positive Actual Weight is required for verification.');
+  }
   var isApproved = !!data.isApproved;
   var verifiedBy = data.verifiedBy || 'QC Supervisor';
   var remarks = data.remarks || '';
+
+  var diamonds = getTableData(SHEETS.DIAMONDS);
+  var target = resolveDiamondTarget_(diamonds, data.diamondId, rawBarcode, data.roughCutNo, data.serialNo);
+  if (!target) {
+    throw new Error('Diamond record not found for QC verification.');
+  }
+  var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
 
   var timeInfo = getFormattedTime();
   var newStatus = isApproved ? 'COMPLETED' : 'REWORK';
@@ -1260,20 +1339,18 @@ function verifyDiamond(data) {
   };
   if (data.targetWeight !== undefined && data.targetWeight !== null && data.targetWeight !== '') {
     var parsedTarget = parseFloat(data.targetWeight);
-    if (!isNaN(parsedTarget) && parsedTarget > 0) {
+    if (!isNaN(parsedTarget) && parsedTarget >= 0) {
       updateData.targetWeight = parsedTarget;
     }
   }
   if (remarks) updateData.remarks = remarks;
 
-  var idField = (data.diamondId && String(data.diamondId).trim() !== '') ? 'id' : 'barcode';
-  var idValue = (data.diamondId && String(data.diamondId).trim() !== '') ? String(data.diamondId).trim() : barcode;
-  updateRowInSheet(SHEETS.DIAMONDS, idField, idValue, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now() + '-1',
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: isApproved ? 'Barcode & Weight Verified' : 'QC Verification Failed (Rework)',
     performedBy: verifiedBy,
     date: timeInfo.dateStr,
@@ -1283,8 +1360,8 @@ function verifyDiamond(data) {
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now() + '-2',
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: 'Status changed to ' + newStatus,
     performedBy: verifiedBy,
     date: timeInfo.dateStr,
@@ -1296,9 +1373,16 @@ function verifyDiamond(data) {
 }
 
 function returnUnworkableDiamond(data) {
-  var barcode = String(data.barcode || '').trim().toUpperCase();
+  var rawBarcode = data.barcode ? String(data.barcode).trim().toUpperCase() : '';
   var returnedBy = data.returnedBy || 'QC Supervisor';
   var remarks = data.remarks ? String(data.remarks).trim() : 'Returned unworked (Worker unable to work)';
+
+  var diamonds = getTableData(SHEETS.DIAMONDS);
+  var target = resolveDiamondTarget_(diamonds, data.diamondId, rawBarcode, data.roughCutNo, data.serialNo);
+  if (!target) {
+    throw new Error('Diamond record not found for worker return.');
+  }
+  var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
   var timeInfo = getFormattedTime();
 
   var updateData = {
@@ -1309,14 +1393,12 @@ function returnUnworkableDiamond(data) {
     remarks: remarks
   };
 
-  var idField = (data.diamondId && String(data.diamondId).trim() !== '') ? 'id' : 'barcode';
-  var idValue = (data.diamondId && String(data.diamondId).trim() !== '') ? String(data.diamondId).trim() : barcode;
-  updateRowInSheet(SHEETS.DIAMONDS, idField, idValue, updateData);
+  updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
 
   appendRowToSheet(SHEETS.HISTORIES, {
     id: 'hist-' + Date.now() + '-ret',
-    diamondId: data.diamondId ? String(data.diamondId) : '',
-    barcode: barcode,
+    diamondId: String(target.id),
+    barcode: resolvedBarcode,
     action: 'Returned (Unable to Work)',
     performedBy: returnedBy,
     date: timeInfo.dateStr,
@@ -1328,8 +1410,14 @@ function returnUnworkableDiamond(data) {
 }
 
 function submitDiamondsToCompany(data) {
-  var diamondIds = data.diamondIds || [];
+  var diamondIds = (data.diamondIds || []).slice();
   var barcodes = (data.barcodes || []).map(function (b) { return String(b).trim().toUpperCase(); });
+  var diamondItems = data.diamondItems || [];
+  if (diamondIds.length === 0 && barcodes.length === 0) {
+    throw new Error('No diamonds selected for company submission');
+  }
+
+  var existingDiamonds = getTableData(SHEETS.DIAMONDS);
   var timeInfo = getFormattedTime();
   var challanNo = data.challanNo || ('DC-' + Date.now());
   var receiver = data.receiverName || 'Company Representative';
@@ -1346,12 +1434,21 @@ function submitDiamondsToCompany(data) {
 
   if (diamondIds.length > 0) {
     diamondIds.forEach(function (dId, idx) {
-      var updated = updateRowInSheet(SHEETS.DIAMONDS, 'id', String(dId), updateData);
-      var bc = (updated && updated.barcode) ? updated.barcode : (barcodes[idx] || '');
+      var meta = diamondItems[idx] || {};
+      var target = resolveDiamondTarget_(
+        existingDiamonds,
+        String(dId),
+        meta.barcode || barcodes[idx] || '',
+        meta.roughCutNo,
+        meta.serialNo
+      );
+      if (!target) throw new Error('Diamond not found for company submission (ID: ' + dId + ')');
+      updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
+      var resolvedBc = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || (barcodes[idx] || '');
       appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-        diamondId: String(dId),
-        barcode: bc,
+        id: 'hist-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
+        diamondId: String(target.id),
+        barcode: resolvedBc,
         action: 'Submitted to Company',
         performedBy: data.dispatchedBy || 'Dispatch Supervisor',
         date: timeInfo.dateStr,
@@ -1361,12 +1458,14 @@ function submitDiamondsToCompany(data) {
     });
     return { success: true, count: diamondIds.length, challanNo: challanNo };
   } else {
-    barcodes.forEach(function (bc) {
-      updateRowInSheet(SHEETS.DIAMONDS, 'barcode', bc, updateData);
+    barcodes.forEach(function (bc, idx) {
+      var bTarget = resolveDiamondTarget_(existingDiamonds, '', bc, undefined, undefined);
+      if (!bTarget) throw new Error('Diamond not found with barcode: ' + bc);
+      updateRowInSheet(SHEETS.DIAMONDS, 'id', bTarget.id, updateData);
 
       appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
-        diamondId: '',
+        id: 'hist-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
+        diamondId: String(bTarget.id),
         barcode: bc,
         action: 'Submitted to Company',
         performedBy: data.dispatchedBy || 'Dispatch Supervisor',

@@ -1,6 +1,7 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import PrivateLayout from '../../layouts/PrivateLayout';
 import { useDiamonds } from '../../context/DiamondContext';
+import { useAuth } from '../../context/AuthContext';
 import { exportToCSV, exportDispatchHistoryExcel } from '../../services/exportService';
 import Badge from '../../components/common/Badge';
 import {
@@ -25,8 +26,14 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+const getLocalIsoDate = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
+
 const CompanySubmission = () => {
   const { diamonds, companies, dispatches, submitDiamondsToCompany } = useDiamonds();
+  const { user } = useAuth();
 
   // Active Tab: 'ready' (Pending Submission) vs 'history' (Date-by-Date Dispatch History)
   const [activeTab, setActiveTab] = useState('ready');
@@ -45,10 +52,12 @@ const CompanySubmission = () => {
   // Submission Modal State
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [challanNo, setChallanNo] = useState('');
-  const [submissionDate, setSubmissionDate] = useState(new Date().toISOString().split('T')[0]);
+  const [submissionDate, setSubmissionDate] = useState(getLocalIsoDate);
   const [receiverName, setReceiverName] = useState('');
   const [packagingRemarks, setPackagingRemarks] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [readyError, setReadyError] = useState('');
+  const [submitError, setSubmitError] = useState('');
 
   // Printable Challan Modal State
   const [printableDispatch, setPrintableDispatch] = useState(null);
@@ -176,33 +185,57 @@ const CompanySubmission = () => {
     };
   }, [filteredDispatches]);
 
+  // Keep selection strictly scoped to visible filtered ready diamonds
+  useEffect(() => {
+    const visibleIds = new Set(filteredReadyDiamonds.map((d) => d.id));
+    setSelectedDiamondIds((prev) => {
+      const next = prev.filter((id) => visibleIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filteredReadyDiamonds]);
+
   // Selection Handlers
   const handleToggleSelectDiamond = (diamondId) => {
+    setReadyError('');
     setSelectedDiamondIds((prev) =>
       prev.includes(diamondId) ? prev.filter((id) => id !== diamondId) : [...prev, diamondId]
     );
   };
 
   const handleSelectAllFiltered = () => {
-    if (selectedDiamondIds.length === filteredReadyDiamonds.length) {
+    setReadyError('');
+    const filteredIds = filteredReadyDiamonds.map((d) => d.id);
+    const allSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedDiamondIds.includes(id));
+    if (allSelected) {
       setSelectedDiamondIds([]);
     } else {
-      setSelectedDiamondIds(filteredReadyDiamonds.map((d) => d.id));
+      setSelectedDiamondIds(filteredIds);
     }
   };
 
   // Open Submission Modal
   const handleOpenSubmissionModal = () => {
+    setReadyError('');
+    setSubmitError('');
     if (selectedDiamondIds.length === 0) return;
 
-    // Pick first company of selected diamonds
-    const firstSelected = filteredReadyDiamonds.find((d) => selectedDiamondIds.includes(d.id));
+    const selectedList = selectedCalculations.selectedList;
+    if (selectedList.length === 0) return;
+
+    const uniqueCompanyIds = new Set(selectedList.map((d) => String(d.companyId || '')));
+    if (uniqueCompanyIds.size > 1) {
+      setReadyError('Please select diamonds from only ONE company per Delivery Challan (filter by Company first or uncheck other companies).');
+      return;
+    }
+
+    const firstSelected = selectedList[0];
     const compCode = firstSelected?.companyCode || 'DIVY';
-    const dateFormatted = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    const localIso = getLocalIsoDate();
+    const dateFormatted = localIso.replace(/-/g, '');
     const randomSuffix = Math.floor(100 + Math.random() * 900);
 
     setChallanNo(`DC-${compCode}-${dateFormatted}-${randomSuffix}`);
-    setSubmissionDate(new Date().toISOString().split('T')[0]);
+    setSubmissionDate(localIso);
     setReceiverName(firstSelected?.companyName ? `${firstSelected.companyName} Representative` : '');
     setPackagingRemarks('');
     setIsSubmitModalOpen(true);
@@ -211,28 +244,35 @@ const CompanySubmission = () => {
   // Confirm Submission
   const handleConfirmSubmission = async (e) => {
     e.preventDefault();
-    if (selectedDiamondIds.length === 0) return;
+    setSubmitError('');
+    const selectedList = selectedCalculations.selectedList;
+    if (selectedList.length === 0) return;
+
+    const uniqueCompanyIds = new Set(selectedList.map((d) => String(d.companyId || '')));
+    if (uniqueCompanyIds.size > 1) {
+      setSubmitError('Cannot dispatch diamonds belonging to multiple companies in a single Delivery Challan.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
-      const selectedList = selectedCalculations.selectedList;
       const firstSelected = selectedList[0];
       await submitDiamondsToCompany({
         companyId: firstSelected?.companyId,
-        diamondIds: selectedDiamondIds,
+        diamondIds: selectedList.map((d) => d.id),
         barcodes: selectedList.map((d) => d.barcode),
         challanNo,
         dispatchDate: submissionDate,
         receiverName,
         remarks: packagingRemarks,
-        dispatchedBy: 'Factory Manager'
+        dispatchedBy: user?.name || user?.username || 'Factory Manager'
       });
 
       setSelectedDiamondIds([]);
       setIsSubmitModalOpen(false);
       setActiveTab('history'); // Navigate to history tab to view newly logged dispatch!
     } catch (err) {
-      alert(`Submission failed: ${err.message || 'Error processing request'}`);
+      setSubmitError(err.message || 'Error processing submission request');
     } finally {
       setIsSubmitting(false);
     }
@@ -594,7 +634,7 @@ const CompanySubmission = () => {
                   className="btn btn-sm btn-outline-secondary"
                   onClick={handleSelectAllFiltered}
                 >
-                  {selectedDiamondIds.length === filteredReadyDiamonds.length ? 'Deselect All' : `Select All (${filteredReadyDiamonds.length})`}
+                  {filteredReadyDiamonds.every((d) => selectedDiamondIds.includes(d.id)) ? 'Deselect All' : `Select All (${filteredReadyDiamonds.length})`}
                 </button>
               )}
             </div>
@@ -622,6 +662,16 @@ const CompanySubmission = () => {
               </button>
             </div>
           </div>
+
+          {readyError && (
+            <div className="alert alert-danger d-flex align-items-center justify-content-between py-2 px-3 mx-3 mb-3 small" role="alert">
+              <span className="d-flex align-items-center gap-2">
+                <AlertCircle size={15} className="flex-shrink-0" />
+                {readyError}
+              </span>
+              <button type="button" className="btn-close btn-sm" onClick={() => setReadyError('')} />
+            </div>
+          )}
 
           {/* Diamonds Table */}
           <div className="table-responsive rounded border mb-3">
@@ -1215,6 +1265,12 @@ const CompanySubmission = () => {
 
               <form onSubmit={handleConfirmSubmission}>
                 <div className="modal-body p-4">
+                  {submitError && (
+                    <div className="alert alert-danger d-flex align-items-center gap-2 py-2 px-3 small mb-3" role="alert">
+                      <AlertCircle size={15} className="flex-shrink-0" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
                   {/* Summary Card */}
                   <div className="p-3 bg-light rounded-3 border mb-3">
                     <div className="row g-2">

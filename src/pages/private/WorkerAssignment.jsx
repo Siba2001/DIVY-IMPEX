@@ -29,13 +29,25 @@ const WorkerAssignment = () => {
   const [statusFilter, setStatusFilter] = useState('ALL'); // ALL, RECEIVED, REWORK
   const [diamondSearch, setDiamondSearch] = useState('');
   const [selectedDiamondIds, setSelectedDiamondIds] = useState(() => {
+    const initialId = searchParams.get('diamondId');
     const initialBc = searchParams.get('barcode');
-    if (initialBc && diamonds && diamonds.length > 0) {
-      const match = diamonds.find((d) => String(d.barcode || '').toUpperCase() === initialBc.toUpperCase());
-      return match ? [match.id] : [];
+    if (diamonds && diamonds.length > 0) {
+      if (initialId) {
+        const byId = diamonds.find((d) => String(d.id) === String(initialId));
+        if (byId && ['RECEIVED', 'REWORK'].includes(byId.status)) return [byId.id];
+      }
+      if (initialBc) {
+        const match = diamonds.find(
+          (d) =>
+            String(d.barcode || '').trim().toUpperCase() === initialBc.trim().toUpperCase() &&
+            ['RECEIVED', 'REWORK'].includes(d.status)
+        );
+        if (match) return [match.id];
+      }
     }
     return [];
   });
+  const appliedQueryRef = useRef(false);
   const [selectedWorkerId, setSelectedWorkerId] = useState('');
   const [assignedSearch, setAssignedSearch] = useState('');
   const [isDetailsOpen, setIsDetailsOpen] = useState(true);
@@ -57,14 +69,44 @@ const WorkerAssignment = () => {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Sync URL ?diamondId / ?barcode once diamonds load asynchronously
+  useEffect(() => {
+    if (appliedQueryRef.current || !diamonds || diamonds.length === 0) return;
+    const initialId = searchParams.get('diamondId');
+    const initialBc = searchParams.get('barcode');
+    if (!initialId && !initialBc) {
+      appliedQueryRef.current = true;
+      return;
+    }
+    const matched = initialId
+      ? diamonds.find((d) => String(d.id) === String(initialId))
+      : diamonds.find(
+          (d) =>
+            String(d.barcode || '').trim().toUpperCase() === String(initialBc).trim().toUpperCase() &&
+            ['RECEIVED', 'REWORK'].includes(d.status)
+        );
+    if (matched && ['RECEIVED', 'REWORK'].includes(matched.status)) {
+      setSelectedDiamondIds([matched.id]);
+    }
+    appliedQueryRef.current = true;
+  }, [diamonds, searchParams]);
+
   // 1. Unassigned or Rework diamonds (available for assignment)
   const assignableDiamonds = diamonds.filter((d) => {
-    if (['COMPLETED', 'RETURNED', 'WORKER RETURN'].includes(d.status)) return false;
-    if (selectedCompanyId && d.companyId !== selectedCompanyId) return false;
-    if (statusFilter === 'RECEIVED' && d.status !== 'RECEIVED') return false;
-    if (statusFilter === 'REWORK' && d.status !== 'REWORK') return false;
-    return d.status === 'RECEIVED' || d.status === 'REWORK' || !d.assignedWorkerId;
+    if (selectedCompanyId && String(d.companyId) !== String(selectedCompanyId)) return false;
+    if (statusFilter === 'RECEIVED') return d.status === 'RECEIVED';
+    if (statusFilter === 'REWORK') return d.status === 'REWORK';
+    return d.status === 'RECEIVED' || d.status === 'REWORK';
   });
+
+  // Drop selected IDs that are no longer in the active assignable filter
+  useEffect(() => {
+    const allowedIds = new Set(assignableDiamonds.map((d) => d.id));
+    setSelectedDiamondIds((prev) => {
+      const next = prev.filter((id) => allowedIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [selectedCompanyId, statusFilter, diamonds]);
 
   // 2. Filtered diamonds based on instant search (barcode, serial #, rough #, weight, company, shape, process)
   const filteredAssignableDiamonds = assignableDiamonds.filter((d) => {
@@ -194,6 +236,11 @@ const WorkerAssignment = () => {
     }
     if (!selectedWorkerId) {
       setError('Please select a target artisan worker.');
+      return;
+    }
+    const chosenWorker = workers.find((w) => String(w.id) === String(selectedWorkerId));
+    if (!chosenWorker || chosenWorker.status !== 'ACTIVE') {
+      setError('Selected artisan worker is not active. Please select an ACTIVE worker.');
       return;
     }
 
