@@ -115,6 +115,28 @@ const Reports = () => {
 
   const isReturnDateMode = statusFilter === 'RETURNED';
 
+  const renderSerialBadge = (serialNo) => {
+    if (!serialNo && serialNo !== 0) return null;
+    const cleanSr = String(serialNo).trim();
+    if (!cleanSr) return null;
+    return (
+      <div className="mt-0.5">
+        <span
+          className="badge font-mono rounded-pill px-2 py-0.5"
+          style={{
+            backgroundColor: '#FEF3C7',
+            color: '#92400E',
+            border: '1px solid #FDE68A',
+            fontSize: '0.68rem',
+            fontWeight: 600
+          }}
+        >
+          Sr: #{cleanSr}
+        </span>
+      </div>
+    );
+  };
+
   // Filter diamonds based on selected controls & report type specific logic
   const getFilteredData = () => {
     return diamonds.filter((d) => {
@@ -234,6 +256,7 @@ const Reports = () => {
   const handleExportCSV = () => {
     const exportRows = reportData.map((d) => ({
       Barcode: d.barcode,
+      SrNo: d.serialNo || '',
       RoughCutNo: d.roughCutNo || '',
       Company: d.companyName,
       CompanyCode: d.companyCode,
@@ -274,6 +297,7 @@ const Reports = () => {
 
     const exportRows = reportData.map((d) => ({
       Barcode: d.barcode,
+      SrNo: d.serialNo || '',
       RoughCutNo: d.roughCutNo || '',
       Company: d.companyName,
       CompanyCode: d.companyCode,
@@ -730,7 +754,10 @@ const Reports = () => {
                                         {rowItem.diamonds.map((dia, dIdx) => (
                                           <tr key={dia.id || dIdx}>
                                             <td>{dIdx + 1}</td>
-                                            <td className="fw-bold font-mono" style={{ color: '#0A192F' }}>{dia.barcode}</td>
+                                            <td className="fw-bold font-mono" style={{ color: '#0A192F' }}>
+                                              <div>{dia.barcode}</div>
+                                              {renderSerialBadge(dia.serialNo)}
+                                            </td>
                                             <td className="font-mono text-muted">{dia.roughCutNo || '-'}</td>
                                             <td>{dia.companyName}</td>
                                             <td>
@@ -835,6 +862,7 @@ const Reports = () => {
                         <td>{startIndex + idx + 1}</td>
                         <td>
                           <span className="font-heading fw-bold text-navy">{d.barcode}</span>
+                          {renderSerialBadge(d.serialNo)}
                         </td>
                         <td className="font-mono text-muted small">{d.roughCutNo || '-'}</td>
                         <td>
