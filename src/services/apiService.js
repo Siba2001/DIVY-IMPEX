@@ -1001,8 +1001,9 @@ export const apiService = {
     const worker = workers.find((w) => String(w.id) === String(workerId));
     if (!worker) throw new Error('Worker not found');
 
-    if (diamond.assignedWorkerId && diamond.status !== 'RECEIVED' && diamond.status !== 'REWORK') {
-      throw new Error(`Diamond ${diamond.barcode} is already assigned to ${diamond.assignedWorkerName}!`);
+    const curStatus = String(diamond.status || '').trim().toUpperCase();
+    if (curStatus !== 'RECEIVED' && curStatus !== 'REWORK') {
+      throw new Error(`Diamond ${diamond.barcode} is already ${curStatus || 'PROCESSED'} and cannot be assigned again.`);
     }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();
@@ -1072,11 +1073,13 @@ export const apiService = {
       throw new Error('Selected diamonds were not found');
     }
 
-    const alreadyAssigned = targetDiamonds.find(
-      (d) => d.assignedWorkerId && d.status !== 'RECEIVED' && d.status !== 'REWORK'
-    );
-    if (alreadyAssigned) {
-      throw new Error(`Diamond ${alreadyAssigned.barcode} is already assigned to ${alreadyAssigned.assignedWorkerName || 'a worker'}!`);
+    const nonAssignable = targetDiamonds.find((d) => {
+      const st = String(d.status || '').trim().toUpperCase();
+      return st !== 'RECEIVED' && st !== 'REWORK';
+    });
+    if (nonAssignable) {
+      const st = String(nonAssignable.status || '').trim().toUpperCase();
+      throw new Error(`Diamond ${nonAssignable.barcode} is already ${st || 'PROCESSED'} and cannot be assigned again.`);
     }
 
     const { dateStr, timeStr, isoDate } = getFormattedCurrentTime();

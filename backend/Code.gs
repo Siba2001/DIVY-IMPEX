@@ -450,7 +450,7 @@ function doPost(e) {
 
         case 'assignDiamond':
         case 'assignDiamondsBatch':
-          result = assignDiamondsBatch(data);
+          result = assignDiamondsBatch(data, true);
           break;
 
         case 'startWork':
@@ -1127,101 +1127,120 @@ function resolveDiamondTarget_(diamonds, diamondId, barcode, roughCutNo, serialN
 }
 
 function assignDiamond(data) {
-  return assignDiamondsBatch(data);
+  return assignDiamondsBatch(data, false);
 }
 
-function assignDiamondsBatch(data) {
-  var diamondIds = (data.diamondIds || []).slice();
-  if (data.diamondId && diamondIds.indexOf(data.diamondId) === -1) {
-    diamondIds.push(data.diamondId);
+function assertDiamondAssignable_(target) {
+  var curStatus = String(target.status || '').trim().toUpperCase();
+  if (curStatus !== 'RECEIVED' && curStatus !== 'REWORK') {
+    throw new Error(
+      'Diamond ' + target.barcode + ' is already ' + (curStatus || 'PROCESSED') + ' and cannot be assigned again.'
+    );
   }
-  var barcodes = (data.barcodes || []).slice();
-  if (data.barcode && barcodes.indexOf(data.barcode) === -1) {
-    barcodes.push(data.barcode);
-  }
-  var diamondItems = data.diamondItems || [];
-  var workerId = data.workerId;
-  var assignedBy = data.assignedBy || 'Supervisor';
+}
 
-  var workers = getTableData(SHEETS.WORKERS);
-  var worker = null;
-  for (var i = 0; i < workers.length; i++) {
-    if (String(workers[i].id) === String(workerId)) {
-      worker = workers[i];
-      break;
+function assignDiamondsBatch(data, lockAlreadyHeld) {
+  var lock = null;
+  if (!lockAlreadyHeld) {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(20000)) {
+      throw new Error('Database is busy, please try again.');
     }
   }
 
-  if (!worker) throw new Error('Worker not found');
-  if (diamondIds.length === 0 && barcodes.length === 0) throw new Error('No barcodes or diamond IDs provided for assignment');
+  try {
+    var diamondIds = (data.diamondIds || []).slice();
+    if (data.diamondId && diamondIds.indexOf(data.diamondId) === -1) {
+      diamondIds.push(data.diamondId);
+    }
+    var barcodes = (data.barcodes || []).slice();
+    if (data.barcode && barcodes.indexOf(data.barcode) === -1) {
+      barcodes.push(data.barcode);
+    }
+    var diamondItems = data.diamondItems || [];
+    var workerId = data.workerId;
+    var assignedBy = data.assignedBy || 'Supervisor';
 
-  var existingDiamonds = getTableData(SHEETS.DIAMONDS);
-  var timeInfo = getFormattedTime();
-  var updateData = {
-    assignedWorkerId: worker.id,
-    assignedWorkerName: worker.name,
-    assignedDate: timeInfo.isoDate,
-    status: 'ASSIGNED'
-  };
-
-  var resolvedTargets = [];
-  var seenTargetIds = {};
-  if (diamondIds.length > 0) {
-    for (var d = 0; d < diamondIds.length; d++) {
-      var dId = String(diamondIds[d]);
-      var meta = diamondItems[d] || {};
-      var target = resolveDiamondTarget_(
-        existingDiamonds,
-        dId,
-        meta.barcode || barcodes[d] || data.barcode || '',
-        meta.roughCutNo !== undefined ? meta.roughCutNo : data.roughCutNo,
-        meta.serialNo !== undefined ? meta.serialNo : data.serialNo
-      );
-      if (!target) throw new Error('Diamond not found for assignment (ID: ' + dId + ')');
-      if (target.assignedWorkerId && target.status !== 'RECEIVED' && target.status !== 'REWORK') {
-        throw new Error('Diamond ' + target.barcode + ' is already assigned to ' + (target.assignedWorkerName || 'a worker') + '!');
-      }
-      if (!seenTargetIds[String(target.id)]) {
-        seenTargetIds[String(target.id)] = true;
-        resolvedTargets.push({ target: target, fallbackBc: barcodes[d] || '' });
+    var workers = getTableData(SHEETS.WORKERS);
+    var worker = null;
+    for (var i = 0; i < workers.length; i++) {
+      if (String(workers[i].id) === String(workerId)) {
+        worker = workers[i];
+        break;
       }
     }
-  } else {
-    for (var b = 0; b < barcodes.length; b++) {
-      var bc = String(barcodes[b]).trim().toUpperCase();
-      var bTarget = resolveDiamondTarget_(existingDiamonds, '', bc, undefined, undefined);
-      if (!bTarget) throw new Error('Diamond not found with barcode: ' + bc);
-      if (bTarget.assignedWorkerId && bTarget.status !== 'RECEIVED' && bTarget.status !== 'REWORK') {
-        throw new Error('Diamond ' + bc + ' is already assigned to ' + (bTarget.assignedWorkerName || 'a worker') + '!');
+
+    if (!worker) throw new Error('Worker not found');
+    if (diamondIds.length === 0 && barcodes.length === 0) throw new Error('No barcodes or diamond IDs provided for assignment');
+
+    var existingDiamonds = getTableData(SHEETS.DIAMONDS);
+    var timeInfo = getFormattedTime();
+    var updateData = {
+      assignedWorkerId: worker.id,
+      assignedWorkerName: worker.name,
+      assignedDate: timeInfo.isoDate,
+      status: 'ASSIGNED'
+    };
+
+    var resolvedTargets = [];
+    var seenTargetIds = {};
+    if (diamondIds.length > 0) {
+      for (var d = 0; d < diamondIds.length; d++) {
+        var dId = String(diamondIds[d]);
+        var meta = diamondItems[d] || {};
+        var target = resolveDiamondTarget_(
+          existingDiamonds,
+          dId,
+          meta.barcode || barcodes[d] || data.barcode || '',
+          meta.roughCutNo !== undefined ? meta.roughCutNo : data.roughCutNo,
+          meta.serialNo !== undefined ? meta.serialNo : data.serialNo
+        );
+        if (!target) throw new Error('Diamond not found for assignment (ID: ' + dId + ')');
+        assertDiamondAssignable_(target);
+        if (!seenTargetIds[String(target.id)]) {
+          seenTargetIds[String(target.id)] = true;
+          resolvedTargets.push({ target: target, fallbackBc: barcodes[d] || '' });
+        }
       }
-      if (!seenTargetIds[String(bTarget.id)]) {
-        seenTargetIds[String(bTarget.id)] = true;
-        resolvedTargets.push({ target: bTarget, fallbackBc: bc });
+    } else {
+      for (var b = 0; b < barcodes.length; b++) {
+        var bc = String(barcodes[b]).trim().toUpperCase();
+        var bTarget = resolveDiamondTarget_(existingDiamonds, '', bc, undefined, undefined);
+        if (!bTarget) throw new Error('Diamond not found with barcode: ' + bc);
+        assertDiamondAssignable_(bTarget);
+        if (!seenTargetIds[String(bTarget.id)]) {
+          seenTargetIds[String(bTarget.id)] = true;
+          resolvedTargets.push({ target: bTarget, fallbackBc: bc });
+        }
       }
     }
-  }
 
-  var ss = getSpreadsheet();
-  var assignHistories = [];
-  var baseTs = Date.now();
-  for (var rIdx = 0; rIdx < resolvedTargets.length; rIdx++) {
-    var entry = resolvedTargets[rIdx];
-    updateRowInSheet(SHEETS.DIAMONDS, 'id', entry.target.id, updateData);
-    var resolvedBc = String(entry.target.barcode || '').replace(/^'/, '').trim().toUpperCase() || entry.fallbackBc;
-    assignHistories.push({
-      id: 'hist-' + baseTs + '-' + rIdx,
-      diamondId: String(entry.target.id),
-      barcode: resolvedBc,
-      action: 'Assigned to ' + worker.name,
-      performedBy: assignedBy,
-      date: timeInfo.dateStr,
-      time: timeInfo.timeStr,
-      remarks: 'Assigned for ' + worker.department + ' work'
-    });
-  }
-  appendRowsBatchToSheet_(SHEETS.HISTORIES, assignHistories, ss);
+    var ss = getSpreadsheet();
+    var assignHistories = [];
+    var baseTs = Date.now();
+    for (var rIdx = 0; rIdx < resolvedTargets.length; rIdx++) {
+      var entry = resolvedTargets[rIdx];
+      updateRowInSheet(SHEETS.DIAMONDS, 'id', entry.target.id, updateData);
+      var resolvedBc = String(entry.target.barcode || '').replace(/^'/, '').trim().toUpperCase() || entry.fallbackBc;
+      assignHistories.push({
+        id: 'hist-' + baseTs + '-' + rIdx,
+        diamondId: String(entry.target.id),
+        barcode: resolvedBc,
+        action: 'Assigned to ' + worker.name,
+        performedBy: assignedBy,
+        date: timeInfo.dateStr,
+        time: timeInfo.timeStr,
+        remarks: 'Assigned for ' + worker.department + ' work'
+      });
+    }
+    appendRowsBatchToSheet_(SHEETS.HISTORIES, assignHistories, ss);
 
-  return { success: true, count: resolvedTargets.length, workerName: worker.name, assignedWorkerId: worker.id };
+    return { success: true, count: resolvedTargets.length, workerName: worker.name, assignedWorkerId: worker.id };
+  } finally {
+    if (lock) {
+      lock.releaseLock();
+    }
+  }
 }
 
 function assertWorkerDiamondAccess_(diamondId, barcode, authUser, roughCutNo, serialNo) {

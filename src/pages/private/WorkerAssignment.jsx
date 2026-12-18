@@ -227,6 +227,7 @@ const WorkerAssignment = () => {
   // Submit batch assignment
   const handleAssignSubmit = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setError('');
     setSuccess('');
 
