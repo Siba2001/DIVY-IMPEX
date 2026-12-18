@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 
 const Companies = () => {
-  const { companies, diamonds, addCompany, updateCompany, deleteCompany } = useDiamonds();
+  const { companies, diamonds, addCompany, updateCompany, deleteCompany, showToast } = useDiamonds();
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -161,6 +161,8 @@ const Companies = () => {
     try {
       await deleteCompany(companyToDelete.id);
       setCompanyToDelete(null);
+    } catch (err) {
+      showToast(err.message || 'Failed to delete company from database.', 'error');
     } finally {
       setIsDeleting(false);
     }

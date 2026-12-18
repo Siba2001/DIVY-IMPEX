@@ -568,42 +568,56 @@ export const apiService = {
       status: 'ACTIVE',
       ...companyData,
     };
-    companies.unshift(newCompany);
-    setItem(STORAGE_KEYS.COMPANIES, companies);
 
-    if (cachedInitialData) {
-      cachedInitialData.companies = companies;
+    let savedCompany = newCompany;
+    if (isRemoteApiEnabled()) {
+      const remoteCompany = await callGas('addCompany', newCompany, 'POST');
+      if (remoteCompany && remoteCompany.id) {
+        savedCompany = remoteCompany;
+      }
     }
 
-    // Fire remote Google Sheets update non-blockingly with complete company record
-    fireGasBackground('addCompany', newCompany);
+    const updatedCompanies = [
+      savedCompany,
+      ...companies.filter((c) => String(c.id) !== String(savedCompany.id))
+    ];
+    setItem(STORAGE_KEYS.COMPANIES, updatedCompanies);
 
-    return newCompany;
+    if (cachedInitialData) {
+      cachedInitialData.companies = updatedCompanies;
+    }
+
+    return savedCompany;
   },
 
   updateCompany: async (id, companyData) => {
     const companies = getItem(STORAGE_KEYS.COMPANIES);
-    const index = companies.findIndex((c) => c.id === id);
-    if (index !== -1) {
-      companies[index] = { ...companies[index], ...companyData };
-      setItem(STORAGE_KEYS.COMPANIES, companies);
-      if (cachedInitialData) {
-        cachedInitialData.companies = companies;
-      }
-      fireGasBackground('updateCompany', { id, ...companyData });
-      return companies[index];
+    const index = companies.findIndex((c) => String(c.id) === String(id));
+    if (index === -1) throw new Error('Company not found');
+
+    if (isRemoteApiEnabled()) {
+      await callGas('updateCompany', { id, ...companyData }, 'POST');
     }
-    throw new Error('Company not found');
+
+    companies[index] = { ...companies[index], ...companyData };
+    setItem(STORAGE_KEYS.COMPANIES, companies);
+    if (cachedInitialData) {
+      cachedInitialData.companies = companies;
+    }
+    return companies[index];
   },
 
   deleteCompany: async (id) => {
+    if (isRemoteApiEnabled()) {
+      await callGas('deleteCompany', { id }, 'POST');
+    }
+
     const companies = getItem(STORAGE_KEYS.COMPANIES);
-    const updated = companies.filter((c) => c.id !== id);
+    const updated = companies.filter((c) => String(c.id) !== String(id));
     setItem(STORAGE_KEYS.COMPANIES, updated);
     if (cachedInitialData) {
       cachedInitialData.companies = updated;
     }
-    fireGasBackground('deleteCompany', { id });
     return { id, deleted: true };
   },
 
@@ -629,41 +643,56 @@ export const apiService = {
       status: 'ACTIVE',
       ...workerData,
     };
-    workers.unshift(newWorker);
-    setItem(STORAGE_KEYS.WORKERS, workers);
 
-    if (cachedInitialData) {
-      cachedInitialData.workers = workers;
+    let savedWorker = newWorker;
+    if (isRemoteApiEnabled()) {
+      const remoteWorker = await callGas('addWorker', newWorker, 'POST');
+      if (remoteWorker && remoteWorker.id) {
+        savedWorker = remoteWorker;
+      }
     }
 
-    fireGasBackground('addWorker', newWorker);
+    const updatedWorkers = [
+      savedWorker,
+      ...workers.filter((w) => String(w.id) !== String(savedWorker.id))
+    ];
+    setItem(STORAGE_KEYS.WORKERS, updatedWorkers);
 
-    return newWorker;
+    if (cachedInitialData) {
+      cachedInitialData.workers = updatedWorkers;
+    }
+
+    return savedWorker;
   },
 
   updateWorker: async (id, workerData) => {
     const workers = getItem(STORAGE_KEYS.WORKERS);
-    const index = workers.findIndex((w) => w.id === id);
-    if (index !== -1) {
-      workers[index] = { ...workers[index], ...workerData };
-      setItem(STORAGE_KEYS.WORKERS, workers);
-      if (cachedInitialData) {
-        cachedInitialData.workers = workers;
-      }
-      fireGasBackground('updateWorker', { id, ...workerData });
-      return workers[index];
+    const index = workers.findIndex((w) => String(w.id) === String(id));
+    if (index === -1) throw new Error('Worker not found');
+
+    if (isRemoteApiEnabled()) {
+      await callGas('updateWorker', { id, ...workerData }, 'POST');
     }
-    throw new Error('Worker not found');
+
+    workers[index] = { ...workers[index], ...workerData };
+    setItem(STORAGE_KEYS.WORKERS, workers);
+    if (cachedInitialData) {
+      cachedInitialData.workers = workers;
+    }
+    return workers[index];
   },
 
   deleteWorker: async (id) => {
+    if (isRemoteApiEnabled()) {
+      await callGas('deleteWorker', { id }, 'POST');
+    }
+
     const workers = getItem(STORAGE_KEYS.WORKERS);
-    const updated = workers.filter((w) => w.id !== id);
+    const updated = workers.filter((w) => String(w.id) !== String(id));
     setItem(STORAGE_KEYS.WORKERS, updated);
     if (cachedInitialData) {
       cachedInitialData.workers = updated;
     }
-    fireGasBackground('deleteWorker', { id });
     return { id, deleted: true };
   },
 
@@ -1251,7 +1280,7 @@ export const apiService = {
     let resolvedTargetWeight = diamond.targetWeight;
     if (targetWeight !== undefined && targetWeight !== null && targetWeight !== '') {
       const parsedTarget = parseFloat(targetWeight);
-      if (!isNaN(parsedTarget) && parsedTarget >= 0) {
+      if (!isNaN(parsedTarget) && parsedTarget > 0) {
         resolvedTargetWeight = parsedTarget;
       }
     }

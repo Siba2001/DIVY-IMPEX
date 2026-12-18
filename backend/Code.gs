@@ -556,64 +556,63 @@ function getTableData(sheetName, ss) {
   return rows;
 }
 
-function appendRowToSheet(sheetName, obj) {
-  var ss = getSpreadsheet();
-  var sheet = ss.getSheetByName(sheetName);
-  if (!sheet) throw new Error('Sheet ' + sheetName + ' not found');
-
+function ensureSheetHeaders_(sheet, sheetName) {
   var lastCol = sheet.getLastColumn();
   var sheetHeaders = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0] : null;
-  var headers = (sheetHeaders && sheetHeaders.length > 0 && sheetHeaders[0]) ? sheetHeaders : (HEADERS[sheetName] || []);
+  var headers = (sheetHeaders && sheetHeaders.length > 0 && sheetHeaders[0])
+    ? sheetHeaders.slice()
+    : (HEADERS[sheetName] || []).slice();
 
-  // Ensure roughCutNo, serialNo, batchTotalWeight are present in sheet headers if missing on older sheets
+  // Ensure newer diamond columns exist on older sheets before reading/writing rows
   if (sheetName === SHEETS.DIAMONDS) {
-    if (headers.indexOf('roughCutNo') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('roughCutNo');
-      headers.push('roughCutNo');
-    }
-    if (headers.indexOf('serialNo') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('serialNo');
-      headers.push('serialNo');
-    }
-    if (headers.indexOf('batchTotalWeight') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('batchTotalWeight');
-      headers.push('batchTotalWeight');
-    }
-    if (headers.indexOf('perotick') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('perotick');
-      headers.push('perotick');
-    }
-    if (headers.indexOf('color') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('color');
-      headers.push('color');
-    }
-    if (headers.indexOf('targetWeight') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('targetWeight');
-      headers.push('targetWeight');
-    }
-    if (headers.indexOf('shape') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('shape');
-      headers.push('shape');
-    }
-    if (headers.indexOf('dispatchedDate') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('dispatchedDate');
-      headers.push('dispatchedDate');
-    }
-    if (headers.indexOf('challanNo') === -1) {
-      sheet.getRange(1, headers.length + 1).setValue('challanNo');
-      headers.push('challanNo');
+    var requiredCols = [
+      'roughCutNo', 'serialNo', 'batchTotalWeight', 'perotick',
+      'color', 'targetWeight', 'shape', 'dispatchedDate', 'challanNo'
+    ];
+    for (var c = 0; c < requiredCols.length; c++) {
+      var colName = requiredCols[c];
+      if (headers.indexOf(colName) === -1) {
+        sheet.getRange(1, headers.length + 1).setValue(colName);
+        headers.push(colName);
+      }
     }
   }
+  return headers;
+}
 
+function buildRowForHeaders_(headers, obj) {
   var rowValues = [];
-
   for (var i = 0; i < headers.length; i++) {
     var val = obj[headers[i]];
     val = sanitizeCell(val, headers[i]);
     rowValues.push(val !== undefined && val !== null ? val : '');
   }
+  return rowValues;
+}
 
+function appendRowToSheet(sheetName, obj, ss) {
+  if (!ss) ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) throw new Error('Sheet ' + sheetName + ' not found');
+
+  var headers = ensureSheetHeaders_(sheet, sheetName);
+  var rowValues = buildRowForHeaders_(headers, obj);
   sheet.appendRow(rowValues);
+}
+
+function appendRowsBatchToSheet_(sheetName, objList, ss) {
+  if (!objList || objList.length === 0) return;
+  if (!ss) ss = getSpreadsheet();
+  var sheet = ss.getSheetByName(sheetName);
+  if (!sheet) throw new Error('Sheet ' + sheetName + ' not found');
+
+  var headers = ensureSheetHeaders_(sheet, sheetName);
+  var rowsMatrix = [];
+  for (var r = 0; r < objList.length; r++) {
+    rowsMatrix.push(buildRowForHeaders_(headers, objList[r]));
+  }
+  var startRow = Math.max(sheet.getLastRow(), 1) + 1;
+  sheet.getRange(startRow, 1, rowsMatrix.length, headers.length).setValues(rowsMatrix);
 }
 
 function updateRowInSheet(sheetName, idField, idValue, updateObj) {
@@ -830,8 +829,11 @@ function receiveDiamondsBatch(data) {
   }
 
   var created = [];
+  var historyEntries = [];
   var timeInfo = getFormattedTime();
+  var baseTs = Date.now();
 
+  // Phase 1: Validate every row before touching Google Sheets so failed batches write 0 partial rows
   for (var k = 0; k < diamondsList.length; k++) {
     var item = diamondsList[k];
     var barcode = item.barcode ? String(item.barcode).trim().toUpperCase() : '';
@@ -863,7 +865,7 @@ function receiveDiamondsBatch(data) {
 
     var resolvedId = (item.id && String(item.id).trim() !== '')
       ? String(item.id).trim()
-      : ('dia-' + Date.now() + '-' + k + '-' + Math.floor(Math.random() * 1000));
+      : ('dia-' + baseTs + '-' + k + '-' + Math.floor(Math.random() * 1000));
 
     var parsedTW = parseFloat(item.targetWeight);
     var parsedAW = parseFloat(item.actualWeight);
@@ -899,11 +901,10 @@ function receiveDiamondsBatch(data) {
       remarks: item.remarks || remarks
     };
 
-    appendRowToSheet(SHEETS.DIAMONDS, newDiamond);
     created.push(newDiamond);
 
-    // Log History
-    var serialLog = serialNo ? 'Sr: #' + serialNo + ', ' : '';
+    // Prepare History entry
+    var serialLog = itemSerial ? 'Sr: #' + itemSerial + ', ' : '';
     var batchLog = batchTotalWeight ? 'Batch Wt: ' + batchTotalWeight + ' ct, ' : '';
     var weightDetail = serialLog + batchLog + 'Kacha Wt: ' + newDiamond.weight + ' ct';
     if (newDiamond.targetWeight) weightDetail += ', Teyar Wt: ' + newDiamond.targetWeight + ' ct';
@@ -912,8 +913,8 @@ function receiveDiamondsBatch(data) {
     if (roughCutVal) weightDetail += ', Rough No: ' + roughCutVal;
     if (shapeVal) weightDetail += ', Shape: ' + shapeVal;
 
-    appendRowToSheet(SHEETS.HISTORIES, {
-      id: 'hist-' + Date.now() + '-' + k,
+    historyEntries.push({
+      id: 'hist-' + baseTs + '-' + k + '-' + Math.floor(Math.random() * 1000),
       diamondId: newDiamond.id,
       barcode: newDiamond.barcode,
       action: 'Diamond Received',
@@ -923,6 +924,11 @@ function receiveDiamondsBatch(data) {
       remarks: 'Received from ' + company.name + '. ' + weightDetail + (item.remarks ? ' [' + item.remarks + ']' : '')
     });
   }
+
+  // Phase 2: Flush all validated diamonds and history rows in 2 batch Sheet writes
+  var ss = getSpreadsheet();
+  appendRowsBatchToSheet_(SHEETS.DIAMONDS, created, ss);
+  appendRowsBatchToSheet_(SHEETS.HISTORIES, historyEntries, ss);
 
   return created;
 }
@@ -1158,6 +1164,8 @@ function assignDiamondsBatch(data) {
     status: 'ASSIGNED'
   };
 
+  var resolvedTargets = [];
+  var seenTargetIds = {};
   if (diamondIds.length > 0) {
     for (var d = 0; d < diamondIds.length; d++) {
       var dId = String(diamondIds[d]);
@@ -1173,21 +1181,11 @@ function assignDiamondsBatch(data) {
       if (target.assignedWorkerId && target.status !== 'RECEIVED' && target.status !== 'REWORK') {
         throw new Error('Diamond ' + target.barcode + ' is already assigned to ' + (target.assignedWorkerName || 'a worker') + '!');
       }
-
-      updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
-      var resolvedBc = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || (barcodes[d] || '');
-      appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + d,
-        diamondId: String(target.id),
-        barcode: resolvedBc,
-        action: 'Assigned to ' + worker.name,
-        performedBy: assignedBy,
-        date: timeInfo.dateStr,
-        time: timeInfo.timeStr,
-        remarks: 'Assigned for ' + worker.department + ' work'
-      });
+      if (!seenTargetIds[String(target.id)]) {
+        seenTargetIds[String(target.id)] = true;
+        resolvedTargets.push({ target: target, fallbackBc: barcodes[d] || '' });
+      }
     }
-    return { success: true, count: diamondIds.length, workerName: worker.name, assignedWorkerId: worker.id };
   } else {
     for (var b = 0; b < barcodes.length; b++) {
       var bc = String(barcodes[b]).trim().toUpperCase();
@@ -1196,23 +1194,34 @@ function assignDiamondsBatch(data) {
       if (bTarget.assignedWorkerId && bTarget.status !== 'RECEIVED' && bTarget.status !== 'REWORK') {
         throw new Error('Diamond ' + bc + ' is already assigned to ' + (bTarget.assignedWorkerName || 'a worker') + '!');
       }
-
-      updateRowInSheet(SHEETS.DIAMONDS, 'id', bTarget.id, updateData);
-
-      appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + b,
-        diamondId: String(bTarget.id),
-        barcode: bc,
-        action: 'Assigned to ' + worker.name,
-        performedBy: assignedBy,
-        date: timeInfo.dateStr,
-        time: timeInfo.timeStr,
-        remarks: 'Assigned for ' + worker.department + ' work'
-      });
+      if (!seenTargetIds[String(bTarget.id)]) {
+        seenTargetIds[String(bTarget.id)] = true;
+        resolvedTargets.push({ target: bTarget, fallbackBc: bc });
+      }
     }
-
-    return { success: true, count: barcodes.length, workerName: worker.name, assignedWorkerId: worker.id };
   }
+
+  var ss = getSpreadsheet();
+  var assignHistories = [];
+  var baseTs = Date.now();
+  for (var rIdx = 0; rIdx < resolvedTargets.length; rIdx++) {
+    var entry = resolvedTargets[rIdx];
+    updateRowInSheet(SHEETS.DIAMONDS, 'id', entry.target.id, updateData);
+    var resolvedBc = String(entry.target.barcode || '').replace(/^'/, '').trim().toUpperCase() || entry.fallbackBc;
+    assignHistories.push({
+      id: 'hist-' + baseTs + '-' + rIdx,
+      diamondId: String(entry.target.id),
+      barcode: resolvedBc,
+      action: 'Assigned to ' + worker.name,
+      performedBy: assignedBy,
+      date: timeInfo.dateStr,
+      time: timeInfo.timeStr,
+      remarks: 'Assigned for ' + worker.department + ' work'
+    });
+  }
+  appendRowsBatchToSheet_(SHEETS.HISTORIES, assignHistories, ss);
+
+  return { success: true, count: resolvedTargets.length, workerName: worker.name, assignedWorkerId: worker.id };
 }
 
 function assertWorkerDiamondAccess_(diamondId, barcode, authUser, roughCutNo, serialNo) {
@@ -1326,6 +1335,9 @@ function verifyDiamond(data) {
   if (!target) {
     throw new Error('Diamond record not found for QC verification.');
   }
+  if (target.status === 'RETURNED' || target.status === 'WORKER RETURN') {
+    throw new Error('Diamond ' + target.barcode + ' is already ' + target.status + ' and cannot be verified.');
+  }
   var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
 
   var timeInfo = getFormattedTime();
@@ -1339,7 +1351,7 @@ function verifyDiamond(data) {
   };
   if (data.targetWeight !== undefined && data.targetWeight !== null && data.targetWeight !== '') {
     var parsedTarget = parseFloat(data.targetWeight);
-    if (!isNaN(parsedTarget) && parsedTarget >= 0) {
+    if (!isNaN(parsedTarget) && parsedTarget > 0) {
       updateData.targetWeight = parsedTarget;
     }
   }
@@ -1381,6 +1393,9 @@ function returnUnworkableDiamond(data) {
   var target = resolveDiamondTarget_(diamonds, data.diamondId, rawBarcode, data.roughCutNo, data.serialNo);
   if (!target) {
     throw new Error('Diamond record not found for worker return.');
+  }
+  if (target.status === 'RETURNED' || target.status === 'WORKER RETURN') {
+    throw new Error('Diamond ' + target.barcode + ' is already ' + target.status + '.');
   }
   var resolvedBarcode = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || rawBarcode;
   var timeInfo = getFormattedTime();
@@ -1432,8 +1447,11 @@ function submitDiamondsToCompany(data) {
     remarks: 'Returned to ' + company + ' under Challan #' + challanNo
   };
 
+  var resolvedTargets = [];
+  var seenIds = {};
   if (diamondIds.length > 0) {
-    diamondIds.forEach(function (dId, idx) {
+    for (var idx = 0; idx < diamondIds.length; idx++) {
+      var dId = diamondIds[idx];
       var meta = diamondItems[idx] || {};
       var target = resolveDiamondTarget_(
         existingDiamonds,
@@ -1443,40 +1461,50 @@ function submitDiamondsToCompany(data) {
         meta.serialNo
       );
       if (!target) throw new Error('Diamond not found for company submission (ID: ' + dId + ')');
-      updateRowInSheet(SHEETS.DIAMONDS, 'id', target.id, updateData);
-      var resolvedBc = String(target.barcode || '').replace(/^'/, '').trim().toUpperCase() || (barcodes[idx] || '');
-      appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
-        diamondId: String(target.id),
-        barcode: resolvedBc,
-        action: 'Submitted to Company',
-        performedBy: data.dispatchedBy || 'Dispatch Supervisor',
-        date: timeInfo.dateStr,
-        time: timeInfo.timeStr,
-        remarks: 'Returned under Challan #' + challanNo + '. Handed over to: ' + receiver
-      });
-    });
-    return { success: true, count: diamondIds.length, challanNo: challanNo };
+      if (target.status === 'RETURNED' || target.status === 'WORKER RETURN') {
+        throw new Error('Diamond ' + target.barcode + ' is already ' + target.status + ' and cannot be submitted again.');
+      }
+      if (!seenIds[String(target.id)]) {
+        seenIds[String(target.id)] = true;
+        resolvedTargets.push({ target: target, fallbackBc: barcodes[idx] || '' });
+      }
+    }
   } else {
-    barcodes.forEach(function (bc, idx) {
+    for (var bIdx = 0; bIdx < barcodes.length; bIdx++) {
+      var bc = barcodes[bIdx];
       var bTarget = resolveDiamondTarget_(existingDiamonds, '', bc, undefined, undefined);
       if (!bTarget) throw new Error('Diamond not found with barcode: ' + bc);
-      updateRowInSheet(SHEETS.DIAMONDS, 'id', bTarget.id, updateData);
-
-      appendRowToSheet(SHEETS.HISTORIES, {
-        id: 'hist-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
-        diamondId: String(bTarget.id),
-        barcode: bc,
-        action: 'Submitted to Company',
-        performedBy: data.dispatchedBy || 'Dispatch Supervisor',
-        date: timeInfo.dateStr,
-        time: timeInfo.timeStr,
-        remarks: 'Returned under Challan #' + challanNo + '. Handed over to: ' + receiver
-      });
-    });
-
-    return { success: true, count: barcodes.length, challanNo: challanNo };
+      if (bTarget.status === 'RETURNED' || bTarget.status === 'WORKER RETURN') {
+        throw new Error('Diamond ' + bc + ' is already ' + bTarget.status + ' and cannot be submitted again.');
+      }
+      if (!seenIds[String(bTarget.id)]) {
+        seenIds[String(bTarget.id)] = true;
+        resolvedTargets.push({ target: bTarget, fallbackBc: bc });
+      }
+    }
   }
+
+  var ss = getSpreadsheet();
+  var submitHistories = [];
+  var baseTs = Date.now();
+  for (var sIdx = 0; sIdx < resolvedTargets.length; sIdx++) {
+    var entry = resolvedTargets[sIdx];
+    updateRowInSheet(SHEETS.DIAMONDS, 'id', entry.target.id, updateData);
+    var resolvedBc = String(entry.target.barcode || '').replace(/^'/, '').trim().toUpperCase() || entry.fallbackBc;
+    submitHistories.push({
+      id: 'hist-' + baseTs + '-' + sIdx + '-' + Math.floor(Math.random() * 1000),
+      diamondId: String(entry.target.id),
+      barcode: resolvedBc,
+      action: 'Submitted to Company',
+      performedBy: data.dispatchedBy || 'Dispatch Supervisor',
+      date: timeInfo.dateStr,
+      time: timeInfo.timeStr,
+      remarks: 'Returned under Challan #' + challanNo + '. Handed over to: ' + receiver
+    });
+  }
+  appendRowsBatchToSheet_(SHEETS.HISTORIES, submitHistories, ss);
+
+  return { success: true, count: resolvedTargets.length, challanNo: challanNo };
 }
 
 function parseDayMs_(val) {

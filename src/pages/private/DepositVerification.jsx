@@ -260,7 +260,7 @@ const DepositVerification = () => {
         barcode: scannedDiamond.barcode,
         roughCutNo: scannedDiamond.roughCutNo,
         serialNo: scannedDiamond.serialNo,
-        targetWeight: !isNaN(rawTarget) && rawTarget >= 0 ? rawTarget : undefined,
+        targetWeight: !isNaN(rawTarget) && rawTarget > 0 ? rawTarget : undefined,
         actualWeight: resolvedActual,
         isApproved,
         verifiedBy: user?.name || 'QC Supervisor',

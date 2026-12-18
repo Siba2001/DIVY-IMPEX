@@ -7,7 +7,7 @@ import { useDiamonds } from '../../context/DiamondContext';
 import { Users, Plus, Eye, Edit, Phone, HardHat, Search, Trash2, AlertCircle } from 'lucide-react';
 
 const Workers = () => {
-  const { workers, diamonds, addWorker, updateWorker, deleteWorker } = useDiamonds();
+  const { workers, diamonds, addWorker, updateWorker, deleteWorker, showToast } = useDiamonds();
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -116,6 +116,7 @@ const Workers = () => {
       setWorkerToDelete(null);
     } catch (err) {
       console.error('Failed to delete worker', err);
+      showToast(err.message || 'Failed to delete worker from database.', 'error');
     } finally {
       setIsDeleting(false);
     }
